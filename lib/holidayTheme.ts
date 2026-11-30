@@ -4,10 +4,10 @@
 // out (components/HolidayDecor.tsx). Decided by today's date in Eastern time
 // on the server, once per page.
 //
-// How long: the Monday–Sunday week the holiday falls in (every such week for
-// a holiday of several days). So Thanksgiving themes its own week and the
-// next Monday is plain again; a holiday on a weekend themes the weekdays
-// leading up to it. Where two holidays share a week, the nearer one wins
+// How long: the Monday–Sunday week the holiday falls in. So Thanksgiving
+// themes its own week and the next Monday is plain again; a holiday on a
+// weekend themes the weekdays leading up to it. A holiday of several days
+// themes each week it lands on a weekday (see themesWeek). Where two holidays share a week, the nearer one wins
 // each day; on a holiday itself, a shorter holiday beats a longer one around
 // it (Christmas Day inside Hanukkah), then the order listed below.
 import { addDays } from "./date";
@@ -292,6 +292,24 @@ function occurrences(years: number[]): Occurrence[] {
   return out.sort((a, b) => a.start - b.start);
 }
 
+// Whether a holiday's days include a weekday (Mon–Fri) between from and to.
+function hasWeekdayBetween(o: Occurrence, from: number, to: number): boolean {
+  for (let n = Math.max(o.start, from); n <= Math.min(o.end, to); n++) if ((n + 3) % 7 < 5) return true;
+  return false;
+}
+
+// Whether a holiday themes the week starting on `monday`. A one-day holiday
+// (or one entirely on a weekend) themes the week it starts in, so a weekend
+// holiday colors the weekdays before it. A longer one themes the weeks where
+// it lands on a weekday: Hanukkah starting on a Saturday skips the week
+// before and themes the week after.
+function themesWeek(o: Occurrence, monday: number): boolean {
+  const sunday = monday + 6;
+  if (o.start > sunday || o.end < monday) return false;
+  if (o.start === o.end || !hasWeekdayBetween(o, o.start, o.end)) return o.start >= monday;
+  return hasWeekdayBetween(o, monday, monday + 4);
+}
+
 // The holiday theme for a given day (YYYY-MM-DD), or null on an ordinary day.
 export function holidayFor(date: string): HolidayKey | null {
   const year = Number(date.slice(0, 4));
@@ -306,12 +324,11 @@ export function holidayFor(date: string): HolidayKey | null {
     return on[0].key;
   }
 
-  // Otherwise: a holiday with a day in this Monday–Sunday week. If two are,
-  // the nearer one, a tie going to the coming one, then list order.
+  // Otherwise: a holiday that themes this Monday–Sunday week. If two do, the
+  // nearer one, a tie going to the coming one, then list order.
   const monday = weekMonday(today);
-  const sunday = monday + 6;
   const distance = (o: Occurrence) => (o.start > today ? o.start - today : today - o.end);
-  const inWeek = all.filter((o) => o.start <= sunday && o.end >= monday);
+  const inWeek = all.filter((o) => themesWeek(o, monday));
   inWeek.sort(
     (a, b) =>
       distance(a) - distance(b) ||
