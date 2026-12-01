@@ -10,10 +10,11 @@ import { BIRTHDAY_CAKE, birthdayAmong, isBirthday } from "@/lib/birthdays";
 import { spaceBelow } from "@/lib/viewportSpace";
 import { HALVES, HALF_LABELS, OFFICE_LABELS, type Half, type Office } from "@/lib/types";
 import { useWhoAmI } from "@/lib/whoami";
-import { SURGERY_COLOR, OFFICE_COLOR, OFFICE_INK } from "@/lib/colors";
+import { SURGERY_COLOR, OFF_COLOR, OFFICE_COLOR, OFFICE_INK } from "@/lib/colors";
 
-// A doctor who's out: a black cell with a white X.
-const ABSENT_COLOR = "#000000";
+// A doctor who's out: a red cell with a white X (black was too close to
+// near-black Germantown to read at a glance).
+const ABSENT_COLOR = OFF_COLOR;
 
 // PRESENT isn't one fixed color anymore — it's whichever office the weekly
 // template has them at that half (white for Bethesda, near-black for
