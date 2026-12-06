@@ -721,16 +721,16 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
       };
     }
 
-    // Autopopulate: a scribe (legacy dedicatedProviderId, or an opted-in
-    // staffer whose own template says SCRIBE for someone) whose provider is
-    // out today, with nothing else to catch them — no admin-configured
-    // ScribeFallback (legacy) and no personal-template fallback (opted-in
-    // staff don't have one at all) — would otherwise just sit in `unassigned`
-    // until a manager manually rooms them somewhere. Instead, pick an office
-    // for them via pickAutopopulateOffice (see its doc comment for the 3
-    // rules). Freed-up scribes are placed one at a time, in name order, each
-    // updating the running support count before the next is decided, so two
-    // scribes freed on the same half don't both pile onto the same office.
+    // Autopopulate: a scribe (Staff.kind SCRIBE) whose doctor is OUT this
+    // half — an actual absence pulling them from a half they'd otherwise be
+    // seeing patients, not a routine surgery or off half (the weekly plan,
+    // ScribeFallback and templates already cover those) — with nothing else
+    // to catch them would otherwise just sit in `unassigned` until a manager
+    // manually rooms them somewhere. Instead, pick an office for them via
+    // pickAutopopulateOffice (see its doc comment for the 3 rules). Freed-up
+    // scribes are placed one at a time, in name order, each updating the
+    // running support count before the next is decided, so two scribes freed
+    // on the same half don't both pile onto the same office.
     if (weekday !== null) {
       const doctorCount: Record<Office, number> = { BETHESDA: 0, GERMANTOWN: 0 };
       const supportCount: Record<Office, number> = { BETHESDA: 0, GERMANTOWN: 0 };
@@ -770,10 +770,21 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
         return s.dedicatedProviderId;
       };
 
+      const isDoctorOut = (providerId: string) =>
+        providerAbsences.some((a) => a.providerId === providerId && absenceMatches(half, a.half)) &&
+        scheduleSlots.some(
+          (slot) =>
+            slot.providerId === providerId &&
+            slot.half === half &&
+            slot.office !== null &&
+            (!slot.surgery || providerAutoOverrides.some((o) => o.providerId === providerId && o.half === half))
+        );
+
       const orphanedScribes = staff
         .filter((s) => {
+          if (s.kind !== "SCRIBE") return false;
           const providerId = scribedProviderId(s);
-          if (!providerId || isProviderActive(providerId, half)) return false;
+          if (!providerId || !isDoctorOut(providerId)) return false;
           if (isStaffAbsent(s.id, half) || isOverridden(s.id, half) || isPlacedThisHalf(s.id)) return false;
           // Opted-in staff have no fallback table to consult — their
           // template is the only source, and it's already a dead end here.

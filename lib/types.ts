@@ -43,6 +43,35 @@ export function providerBusynessTier(providerName: string): number {
   return DEFAULT_BUSYNESS_TIER;
 }
 
+// Roughly how many patients a provider in each busyness tier sees in one
+// half-day — the weekly planner (lib/suggestedWeek.ts) splits rooming staff
+// between the offices in proportion to this. Tier 1 tops out around 40ish a
+// day; Gardiner/Feldman run about two-thirds of that (PatientCount history
+// averages 17 and 10 a half); McCormick and Brian about 5.
+const PATIENTS_PER_HALF_BY_TIER: Record<number, number> = { 1: 20, 2: 13, 3: 5 };
+
+export function expectedPatientsPerHalf(providerName: string): number {
+  return PATIENTS_PER_HALF_BY_TIER[providerBusynessTier(providerName)] ?? PATIENTS_PER_HALF_BY_TIER[DEFAULT_BUSYNESS_TIER];
+}
+
+// Each person's office with the shorter commute — the weekly planner
+// (lib/suggestedWeek.ts) keeps people here when it can. Only the people
+// listed are moved by the planner; everyone else is left where the normal
+// schedule puts them. Matched against Staff.name.
+export const PREFERRED_OFFICE: Record<string, Office> = {
+  Anna: "BETHESDA",
+  Ben: "BETHESDA",
+  Emma: "BETHESDA",
+  Reda: "BETHESDA",
+  Mark: "BETHESDA",
+  Isabel: "BETHESDA",
+  Hope: "GERMANTOWN",
+  Jen: "GERMANTOWN",
+  Charlie: "GERMANTOWN",
+  Shelby: "GERMANTOWN",
+  Jenish: "GERMANTOWN",
+};
+
 export const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
 export const OFFICE_LABELS: Record<Office, string> = {

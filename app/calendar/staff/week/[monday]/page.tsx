@@ -7,6 +7,7 @@ import StaffCalendarGrid, { StaffLegend } from "@/components/StaffCalendarGrid";
 import CalendarWhoToggle from "@/components/CalendarWhoToggle";
 import CalendarNavLinks from "@/components/CalendarNavLinks";
 import MobileDateBar from "@/components/MobileDateBar";
+import SuggestedWeekLink from "@/components/SuggestedWeekLink";
 
 // Reads live assignment/absence data on every load — see the note on
 // app/schedule/[date]/page.tsx.
@@ -52,6 +53,7 @@ export default async function CalendarStaffWeekPage({ params }: { params: Promis
                 Jump to this week
               </Link>
             )}
+            <SuggestedWeekLink monday={monday} />
           </h1>
           <div className="flex shrink-0 items-center gap-2 phone:order-first unfolded:order-first">
             <CalendarWhoToggle who="staff" anchorDate={monday} staffView="week" />

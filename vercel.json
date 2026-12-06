@@ -8,6 +8,14 @@
     {
       "path": "/api/cron/change-notices",
       "schedule": "0 22 * * *"
+    },
+    {
+      "path": "/api/cron/suggested-week",
+      "schedule": "0 12 * * 5"
+    },
+    {
+      "path": "/api/cron/suggested-week",
+      "schedule": "0 13 * * 5"
     }
   ],
   "git": {
