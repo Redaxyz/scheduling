@@ -2,7 +2,7 @@ import { prisma } from "./prisma";
 import { weekDates, weekdayIndex } from "./date";
 import { arriveNote, leaveNote } from "./timing";
 import { worksOn } from "./staffDates";
-import { HALVES, OFFICES, SCRIBE_PRIORITY, type Half, type Office, type Role } from "./types";
+import { HALVES, OFFICES, providerBusynessTier, SCRIBE_PRIORITY, type Half, type Office, type Role } from "./types";
 
 export type ProviderCell = {
   provider: { id: string; name: string; initials: string; lateMinutes: number | null };
@@ -110,6 +110,48 @@ function leaveHalf(leaveAt: string): Half {
 function scribeRank(name: string) {
   const i = SCRIBE_PRIORITY.indexOf(name);
   return i === -1 ? SCRIBE_PRIORITY.length : i;
+}
+
+export type OfficeLoadStats = {
+  doctors: number;
+  // Non-x-ray support staff currently at that office: scribes placed with a
+  // provider + generic rooming. X-ray techs are deliberately excluded.
+  support: number;
+  // Lowest providerBusynessTier among that office's active doctors this
+  // half (lower = busier); Infinity if the office has no doctors at all.
+  busiestTier: number;
+};
+
+// Where a scribe whose own doctor is out should autopopulate to, given each
+// office's current load this half. Null only when neither office has a
+// doctor at all (nowhere to send them).
+//   1. Equal doctor count at both offices -> whichever has fewer non-x-ray
+//      support staff.
+//   2. Different doctor count -> whichever has the worse support-staff-per-
+//      doctor ratio (so 4 staff for 2 doctors loses out to 3 staff for 1 —
+//      the 4-staff office is still thinner per doctor).
+//   3. Still tied -> whichever office's busiest doctor ranks higher (see
+//      providerBusynessTier) — a busier doctor's office gets more use out of
+//      the extra hand.
+export function pickAutopopulateOffice(stats: Record<Office, OfficeLoadStats>): Office | null {
+  const open = OFFICES.filter((o) => stats[o].doctors > 0);
+  if (open.length === 0) return null;
+
+  // Negative => x is needier (should receive the scribe) than y.
+  const compareNeed = (x: Office, y: Office) => {
+    const a = stats[x];
+    const b = stats[y];
+    if (a.doctors === b.doctors) {
+      if (a.support !== b.support) return a.support - b.support;
+    } else {
+      const ratioX = a.support / a.doctors;
+      const ratioY = b.support / b.doctors;
+      if (ratioX !== ratioY) return ratioX - ratioY;
+    }
+    return a.busiestTier - b.busiestTier;
+  };
+
+  return open.reduce((best, o) => (compareNeed(o, best) < 0 ? o : best));
 }
 
 type ScheduleSlotRow = { providerId: string; half: string; office: string | null; surgery: boolean };
@@ -677,6 +719,93 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
         xrayEligible,
         staffCount,
       };
+    }
+
+    // Autopopulate: a scribe (legacy dedicatedProviderId, or an opted-in
+    // staffer whose own template says SCRIBE for someone) whose provider is
+    // out today, with nothing else to catch them — no admin-configured
+    // ScribeFallback (legacy) and no personal-template fallback (opted-in
+    // staff don't have one at all) — would otherwise just sit in `unassigned`
+    // until a manager manually rooms them somewhere. Instead, pick an office
+    // for them via pickAutopopulateOffice (see its doc comment for the 3
+    // rules). Freed-up scribes are placed one at a time, in name order, each
+    // updating the running support count before the next is decided, so two
+    // scribes freed on the same half don't both pile onto the same office.
+    if (weekday !== null) {
+      const doctorCount: Record<Office, number> = { BETHESDA: 0, GERMANTOWN: 0 };
+      const supportCount: Record<Office, number> = { BETHESDA: 0, GERMANTOWN: 0 };
+      const busiestTier: Record<Office, number> = { BETHESDA: Infinity, GERMANTOWN: Infinity };
+      for (const office of OFFICES) {
+        doctorCount[office] = halves[half][office].providers.length;
+        supportCount[office] = halves[half][office].providers.filter((p) => p.scribe).length + halves[half][office].rooming.length;
+        const tiers = halves[half][office].providers.map((p) => providerBusynessTier(p.provider.name));
+        if (tiers.length > 0) busiestTier[office] = Math.min(...tiers);
+      }
+
+      // "Already placed" here has to mean anywhere in the half's computed
+      // result, not just the real Assignment rows isStaffAssigned checks —
+      // a dedicated scribe can also carry a standing defaultRoomingOffice/
+      // defaultXrayOffice duty (or, once opted in, a template row) that
+      // already seated them before this block ever runs. Missing that would
+      // double-place them: once via that duty, again here.
+      const isPlacedThisHalf = (staffId: string) =>
+        OFFICES.some((office) => {
+          const slot = halves[half][office];
+          return (
+            slot.providers.some((p) => p.scribe?.staffId === staffId) ||
+            slot.rooming.some((r) => r.staffId === staffId) ||
+            slot.xray.some((x) => x.staffId === staffId)
+          );
+        });
+
+      // Who this staffer is scribing for this half, per whichever system
+      // they're on — their own template if opted in (SCRIBE rows only;
+      // ROOMING/XRAY template rows are handled earlier, by autoTemplateEntries),
+      // otherwise the legacy dedicatedProviderId.
+      const scribedProviderId = (s: (typeof staff)[number]): string | null => {
+        if (optedInStaffIds.has(s.id)) {
+          const slot = templateSlotFor(s.id, half);
+          return slot?.role === "SCRIBE" ? (slot.providerId ?? null) : null;
+        }
+        return s.dedicatedProviderId;
+      };
+
+      const orphanedScribes = staff
+        .filter((s) => {
+          const providerId = scribedProviderId(s);
+          if (!providerId || isProviderActive(providerId, half)) return false;
+          if (isStaffAbsent(s.id, half) || isOverridden(s.id, half) || isPlacedThisHalf(s.id)) return false;
+          // Opted-in staff have no fallback table to consult — their
+          // template is the only source, and it's already a dead end here.
+          if (!optedInStaffIds.has(s.id) && resolveFallback(scribeFallbacks, s.id, weekday, half, isProviderActive)) return false;
+          return true;
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      for (const s of orphanedScribes) {
+        const destOffice = pickAutopopulateOffice({
+          BETHESDA: { doctors: doctorCount.BETHESDA, support: supportCount.BETHESDA, busiestTier: busiestTier.BETHESDA },
+          GERMANTOWN: { doctors: doctorCount.GERMANTOWN, support: supportCount.GERMANTOWN, busiestTier: busiestTier.GERMANTOWN },
+        });
+        if (!destOffice) continue;
+
+        halves[half][destOffice].rooming.push({
+          id: `auto:${s.id}`,
+          role: "ROOMING",
+          staffId: s.id,
+          name: s.name,
+          color: s.color,
+          providerId: null,
+          providerName: null,
+          lateMinutes: lateStaffMinutes(s.id, half),
+          timing: staffTiming(s.id, half),
+          auto: true,
+          hardCommitment: false,
+          addableByAnyone: s.addableByAnyone,
+        });
+        halves[half][destOffice].staffCount += 1;
+        supportCount[destOffice] += 1;
+      }
     }
 
     // Who's present this half but placed nowhere — a scribe, rooming, or

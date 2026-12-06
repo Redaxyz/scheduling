@@ -17,6 +17,32 @@ export type StaffKind = (typeof STAFF_KINDS)[number];
 // most experienced first. Names, matched against Staff.name.
 export const SCRIBE_PRIORITY = ["Reda", "Hope", "Emma", "Anna", "Jen", "Emily", "Ben"];
 
+// Roughly how busy each provider's own patient load tends to be — used only
+// to break a tie in the scribe autopopulate rules (lib/schedule.ts) when two
+// offices are otherwise equally staffed: the freed-up scribe goes to
+// whichever office has the busier doctor. Lower number = busier, but the gap
+// is mild, not dramatic — even the busiest provider here sees something like
+// 40ish patients a day against McCormick's 5-15, nothing like the tier gap
+// might suggest. Fitzgibbons/Raffo/Christoforetti are effectively tied at the
+// top; Gardiner/Feldman a clear step down; McCormick (and Brian, whose own
+// patient load matches hers) cleanly at the bottom. Matched by substring
+// against Provider.name, so "Dr. Christoforetti" matches "Christoforetti".
+// Anyone not listed (e.g. Jessica) defaults to the bottom tier for lack of
+// better data.
+const BUSYNESS_TIERS: { tier: number; names: string[] }[] = [
+  { tier: 1, names: ["Fitzgibbons", "Raffo", "Christoforetti"] },
+  { tier: 2, names: ["Gardiner", "Feldman"] },
+  { tier: 3, names: ["McCormick", "Brian"] },
+];
+const DEFAULT_BUSYNESS_TIER = 3;
+
+export function providerBusynessTier(providerName: string): number {
+  for (const { tier, names } of BUSYNESS_TIERS) {
+    if (names.some((n) => providerName.includes(n))) return tier;
+  }
+  return DEFAULT_BUSYNESS_TIER;
+}
+
 export const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
 export const OFFICE_LABELS: Record<Office, string> = {
