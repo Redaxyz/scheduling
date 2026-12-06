@@ -529,7 +529,10 @@ function changeReason(cell: PlanCell, otherCell: PlanCell, otherHalfName: Half, 
   // person stayed put — other moves the same half (a roomer pulled in to
   // scribe, say) are often what makes this one necessary.
   const from = cell.current?.office;
-  const describeOffice = (o: Office, delta: number) => `${OFFICE_LABELS[o]} ~${offices[o].patients} patients with ${offices[o].rooming.length + delta} rooming`;
+  const describeOffice = (o: Office, delta: number) => {
+    const docs = offices[o].providers.length;
+    return `${OFFICE_LABELS[o]} ${docs} doctor${docs === 1 ? "" : "s"} with ${offices[o].rooming.length + delta} rooming`;
+  };
   const fromPart = from && from !== to.office && offices[from].open ? `, ${describeOffice(from, 1)}` : "";
   return `Evens out the workload — otherwise ${describeOffice(to.office, -1)}${fromPart}`;
 }

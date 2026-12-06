@@ -39,7 +39,7 @@ function OfficeBox({ office, view }: { office: Office; view: OfficeView }) {
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
         <span className="font-extrabold">{OFFICE_LABELS[office]}</span>
         <span className="font-bold opacity-50">
-          ~{view.patients} pts · {view.roomingBefore !== view.rooming.length && `${view.roomingBefore} → `}
+          {view.roomingBefore !== view.rooming.length && `${view.roomingBefore} → `}
           {view.rooming.length} rooming
         </span>
       </div>
@@ -246,7 +246,7 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
             label="Uneven half-days"
             before={plan.before.unevenHalves}
             after={plan.after.unevenHalves}
-            hint="An office a full person or more off its share of rooming for its patient load"
+            hint="An office a full person or more off its fair share of rooming for the doctors there"
           />
           <Metric label="Far-office days" before={plan.before.farDays} after={plan.after.farDays} hint="Days someone works at the office that isn't their preferred one" />
           <Metric
