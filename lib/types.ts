@@ -50,7 +50,12 @@ export function providerBusynessTier(providerName: string): number {
 // averages 17 and 10 a half); McCormick and Brian about 5.
 const PATIENTS_PER_HALF_BY_TIER: Record<number, number> = { 1: 20, 2: 13, 3: 5 };
 
-export function expectedPatientsPerHalf(providerName: string): number {
+// Providers who mostly do telehealth: no in-office patients to staff for,
+// except on Fridays (weekday 4), when they see patients in person.
+const TELEHEALTH_EXCEPT_FRIDAY = ["Brian", "Jessica"];
+
+export function expectedPatientsPerHalf(providerName: string, weekday: number | null): number {
+  if (weekday !== 4 && TELEHEALTH_EXCEPT_FRIDAY.some((n) => providerName.includes(n))) return 0;
   return PATIENTS_PER_HALF_BY_TIER[providerBusynessTier(providerName)] ?? PATIENTS_PER_HALF_BY_TIER[DEFAULT_BUSYNESS_TIER];
 }
 
@@ -70,6 +75,20 @@ export const PREFERRED_OFFICE: Record<string, Office> = {
   Charlie: "GERMANTOWN",
   Shelby: "GERMANTOWN",
   Jenish: "GERMANTOWN",
+};
+
+// Each office's staples: people that office needs on site, not just people
+// who'd rather work there. The weekly planner moves free scribes around
+// first and only takes a staple off their office as a last resort (an
+// office badly short with nobody else who could go). Cindy and Shelby are
+// x-ray techs, whom the planner never moves anyway.
+export const OFFICE_STAPLES: Record<string, Office> = {
+  Mark: "BETHESDA",
+  Isabel: "BETHESDA",
+  Cindy: "BETHESDA",
+  Charlie: "GERMANTOWN",
+  Jenish: "GERMANTOWN",
+  Shelby: "GERMANTOWN",
 };
 
 export const WEEKDAY_LABELS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];

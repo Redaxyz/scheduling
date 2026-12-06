@@ -1,12 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useWhoAmI } from "@/lib/whoami";
 import { addDays, formatDayShort, formatShort } from "@/lib/date";
 import { HALVES, HALF_LABELS, OFFICES, OFFICE_LABELS, type Office } from "@/lib/types";
 import type { OfficeView, Placement, PlanChange, WeekPlan } from "@/lib/suggestedWeek";
 import CalendarNavLinks from "./CalendarNavLinks";
+import { CHANGE_NOTICE_KEY, type ChangeNotice } from "./ProposedWeekButton";
 import MobileDateBar from "./MobileDateBar";
 
 function describe(p: Placement | null): string {
@@ -83,6 +84,21 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
   const [selected, setSelected] = useState<Set<string>>(() => new Set(plan.changes.map((c) => c.key)));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ChangeNotice | null>(null);
+
+  // Home opens this page by itself when a doctor's schedule for the week
+  // changed since a manager last looked; it leaves what changed here.
+  useEffect(() => {
+    try {
+      const raw = window.sessionStorage.getItem(CHANGE_NOTICE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as ChangeNotice;
+      if (parsed.monday === plan.monday) {
+        setNotice(parsed);
+        window.sessionStorage.removeItem(CHANGE_NOTICE_KEY);
+      }
+    } catch {}
+  }, [plan.monday]);
 
   const { monday } = plan;
   const friday = addDays(monday, 4);
@@ -99,7 +115,7 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
 
   if (!ready) return null;
   if (!current?.isManager) {
-    return <p className="text-sm font-bold opacity-60">Only managers can see the suggested schedule.</p>;
+    return <p className="text-sm font-bold opacity-60">Only managers can see the proposed schedule.</p>;
   }
 
   const byDate = new Map<string, PlanChange[]>();
@@ -156,7 +172,7 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
         />
         <div className="flex items-center justify-between gap-x-3">
           <div className="min-w-0">
-            <h1 className="text-base font-extrabold tracking-tight">Suggested schedule · {range}</h1>
+            <h1 className="text-base font-extrabold tracking-tight">Proposed schedule · {range}</h1>
             <p className="text-xs font-bold opacity-50">
               Built from the doctors&apos; templates and everyone&apos;s time off as entered right now. Nothing changes until you apply it.
             </p>
@@ -168,6 +184,62 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
             nextLabel="Next week"
           />
         </div>
+
+        {notice && (
+          <section className="accent-border accent-bg-soft rounded-2xl border-2 p-3">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-sm font-extrabold">Opened because doctors&apos; schedules changed</h2>
+              <button type="button" className="text-xs font-bold opacity-60 hover:opacity-100" onClick={() => setNotice(null)}>
+                Dismiss
+              </button>
+            </div>
+            <ul className="mt-1 text-sm">
+              {notice.added.map((c, i) => (
+                <li key={`a${i}`}>
+                  <span className="opacity-60">{formatDayShort(c.date)} · </span>
+                  <span className="font-extrabold">{c.provider}</span> {c.text}
+                </li>
+              ))}
+              {notice.removed.map((c, i) => (
+                <li key={`r${i}`}>
+                  <span className="opacity-60">{formatDayShort(c.date)} · </span>
+                  <span className="font-extrabold">{c.provider}</span> <span className="line-through opacity-60">{c.text}</span>{" "}
+                  <span className="font-bold">— no longer, back on their usual schedule</span>
+                </li>
+              ))}
+              {notice.template && <li className="font-bold">A doctor&apos;s regular weekly schedule was edited.</li>}
+            </ul>
+            <p className="mt-1 text-xs font-bold opacity-60">
+              {plan.changes.length === 0
+                ? "The schedule as it stands still works — no moves needed."
+                : "The suggested moves below account for this; each one says why."}
+            </p>
+          </section>
+        )}
+
+        <section className="rounded-2xl border border-slate-200 p-3">
+          <h2 className="text-sm font-extrabold">Doctor schedule changes this week</h2>
+          {plan.providerChanges.length === 0 ? (
+            <p className="mt-1 text-xs font-bold opacity-50">None — every doctor is on their usual weekly schedule.</p>
+          ) : (
+            <div className="mt-1.5 space-y-1.5">
+              {[...new Set(plan.providerChanges.map((c) => c.date))].map((date) => (
+                <div key={date}>
+                  <div className="text-[11px] font-bold uppercase tracking-wide opacity-50">{formatDayShort(date)}</div>
+                  <ul className="text-sm">
+                    {plan.providerChanges
+                      .filter((c) => c.date === date)
+                      .map((c, i) => (
+                        <li key={i}>
+                          <span className="font-extrabold">{c.provider}</span> <span className="opacity-70">{c.text}</span>
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <Metric
@@ -227,7 +299,8 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
                           <span className="font-extrabold">{c.name}</span>
                           <span className="opacity-50"> · {HALF_LABELS[c.half].toLowerCase()} · </span>
                           <span className="opacity-70">{describe(c.from)}</span>
-                          <span className="font-bold"> → {describe(c.to)}</span>
+                          <span className="font-bold"> → {c.to ? describe(c.to) : "leaves at lunch"}</span>
+                          <span className="block text-xs font-semibold opacity-50">{c.reason}</span>
                         </span>
                       </label>
                     </li>

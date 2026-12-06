@@ -1,9 +1,11 @@
 import { prisma } from "./prisma";
 import { findStaffPosition, getDaySchedule, type DaySchedule, type PositionRef } from "./schedule";
-import { easternToday, weekDates } from "./date";
+import { easternToday, weekDates, weekdayIndex } from "./date";
 import { isFederalHoliday } from "./holidays";
 import { getWorkingHolidays } from "./workingHolidays";
 import {
+  OFFICE_STAPLES,
+  HALF_LABELS,
   HALVES,
   OFFICES,
   OFFICE_LABELS,
@@ -31,24 +33,27 @@ import {
 //  - anyone the normal schedule leaves unplaced that half (their office is
 //    closed, a gap in their own template, or they took themselves off) —
 //    the planner moves people around, it doesn't call anyone in
-// What it moves: everyone else on the list who's placed in rooming —
-// default rooming staff, and scribes whose doctor is out, off or in surgery.
+// What it moves: everyone else on the list who's placed in rooming — in
+// practice, scribes whose doctor is out, off or in surgery. The office
+// staples (OFFICE_STAPLES: Mark and Isabel in Bethesda, Charlie and Jenish
+// in Germantown) are movable on paper but only as a last resort, when an
+// office is badly short and no free scribe could go instead.
 //
-// Goals, most important first:
-//  1. Workload balance. Rooming staff (scribes excluded — they're tied to
-//     their own doctor) are split between the open offices in proportion
-//     to each office's expected patients (expectedPatientsPerHalf), every
-//     half, with a running weekly total so rounding doesn't keep shorting
-//     the same office all week. An open office is never left with nobody
-//     rooming when someone could go.
-//  2. Commute. A day that takes someone to the office that isn't their
-//     preferred one costs, and a bit more each time it's the same person
-//     again that week, so those days get shared around. It's per day, not
-//     per half: home -> near office -> far office -> home is as much
-//     driving as a whole day at the far office.
-//  3. Mid-day drives between offices, except for a scribe scribing both
-//     halves (they go where their doctors go). Given the above, moving
-//     someone for the whole day beats moving them for half of it.
+// What it weighs:
+//  - Workload balance. Rooming staff (scribes excluded — they're tied to
+//    their own doctor) are split between the open offices in proportion
+//    to each office's expected patients (expectedPatientsPerHalf), every
+//    half, with a running weekly total so rounding doesn't keep shorting
+//    the same office all week. An open office is never left with nobody
+//    rooming when someone could go.
+//  - Commute. A day that takes someone to the office that isn't their
+//    preferred one costs, and more each time it's the same person again
+//    that week, so those days get shared around. It's per day, not per
+//    half: home -> near office -> far office -> home is as much driving as
+//    a whole day at the far office.
+//  - Mid-day drives between offices, except for a scribe scribing both
+//    halves (they go where their doctors go).
+// How these trade off is set by the weights below.
 // A doctor ("Dr. ...") who's in with no scribe gets one first, picked from
 // whoever's free and can scribe: someone already with that doctor or at
 // that office the other half, then someone who prefers that office, then
@@ -58,18 +63,36 @@ import {
 // office pair is tried, with a small dynamic program over how many movable
 // people each office gets, so a week of ~11 people takes milliseconds.
 
+// Priorities, in order (as set by the managers):
+//  1. Balance: each office's rooming in line with its providers and workload.
+//  2. Staples (OFFICE_STAPLES) stay at their office unless absolutely necessary.
+//  3. As few mid-day drives as possible (scribes following doctors exempt).
+//  4. People at their closer office when the schedule allows; and when
+//     someone does drive mid-day, the afternoon at the closer office.
 // Balance is squared, so moving one person to an office that's `d` people
-// under its share gains 2 * W_BALANCE * (2d - 1): nothing at half a person
-// short, 12 at a full person. A far-office day plus a mid-day drive (8.5
-// with the tie-breaker) is only worth it at about 0.85 of a person short; a
-// whole far-office day (6.5) at about 0.75.
-const W_BALANCE = 6; // per (staff over/under the office's fair share)², per office, per half
-const W_WEEK_BALANCE = 2; // the same, on the week's running total so far
-const W_EMPTY_OFFICE = 25; // an open office with nobody rooming
-const W_FAR_DAY = 6; // a day that takes someone to the office that isn't their preferred one
+// under its share gains 2 * W_BALANCE * (2d - 1) for that half: nothing at
+// half a person short (no shuffling over rounding), 40 at a full person.
+// A free scribe's mid-day drive plus far-office day (~17) is worth it from
+// about 0.7 of a person short. A staple only moves (100+) when an office is
+// nearly two people short and no free scribe can go.
+const W_BALANCE = 20; // per (staff over/under the office's fair share)², per office, per half
+const W_WEEK_BALANCE = 1; // the same, on the week's running total so far
+// Two rooming staff per provider seeing patients is plenty ("4 staff for 2
+// doctors"): rooming past that does nothing for balance (it's counted as
+// the cap) and costs W_OVER_CAP each; under it costs W_UNDER_CAP each.
+const ROOMING_PER_PROVIDER = 2;
+const W_OVER_CAP = 10; // per rooming person past the office's cap
+const W_UNDER_CAP = 10; // per rooming person short of the office's cap
+// Someone whose morning office is closed in the afternoon can just leave at
+// lunch rather than drive to the other office — worth it unless that office
+// actually needs them.
+const W_LEAVE_AT_LUNCH = 6;
+const W_SWITCH = 12; // a mid-day drive between offices
+const W_FAR_DAY = 8; // a day that takes someone to the office that isn't their preferred one
 const FAR_DAY_FAIRNESS = 0.5; // each earlier far day that week makes the next one cost 50% more
-const W_SWITCH = 2; // a mid-day drive between offices
+const W_FAR_AFTERNOON = 2; // on a drive day, ending the day at the far office instead of starting there
 const W_MOVE = 0.5; // a half moved from where the normal schedule already has them (tie-breaker)
+const W_STAPLE_AWAY = 100; // a half an office staple spends away from their office
 
 export type Placement = { office: Office; role: Role; providerId: string | null; providerName: string | null };
 
@@ -105,7 +128,10 @@ export type PlanChange = {
   staffId: string;
   name: string;
   from: Placement | null;
-  to: Placement;
+  // null = leaves at lunch (their morning office is closed that afternoon).
+  to: Placement | null;
+  // Why, in a few words, e.g. "Closer to home" or the imbalance it fixes.
+  reason: string;
 };
 
 export type PlanMetrics = {
@@ -119,8 +145,14 @@ export type PlanMetrics = {
   unevenHalves: number;
 };
 
+// One-off changes to a doctor's normal weekly schedule that week (an
+// absence, running late, or a surgery half turned into clinic), so whoever
+// reviews the plan can see what it's reacting to.
+export type ProviderChange = { date: string; provider: string; text: string };
+
 export type WeekPlan = {
   monday: string;
+  providerChanges: ProviderChange[];
   days: PlanDay[];
   changes: PlanChange[];
   before: PlanMetrics;
@@ -129,7 +161,7 @@ export type WeekPlan = {
 
 export const planChangeKey = (date: string, half: Half, staffId: string) => `${date}|${half}|${staffId}`;
 
-type Person = { id: string; name: string; kind: string; canScribe: boolean; preferred: Office };
+type Person = { id: string; name: string; kind: string; canScribe: boolean; preferred: Office; staple: Office | null };
 
 type Slot = {
   current: Placement | null;
@@ -156,29 +188,68 @@ function toPlacement(pos: PositionRef | null, providerNames: Map<string, string>
 const isOpen = (day: DaySchedule, half: Half, office: Office) => day.halves[half][office].providers.length > 0;
 
 const officePatients = (day: DaySchedule, half: Half, office: Office) =>
-  day.halves[half][office].providers.reduce((sum, p) => sum + expectedPatientsPerHalf(p.provider.name), 0);
+  day.halves[half][office].providers.reduce((sum, p) => sum + expectedPatientsPerHalf(p.provider.name, day.weekday), 0);
 
-// How far each open office's rooming count is from its share of the half's
-// rooming staff, in people. Empty when fewer than two offices are open —
-// with one office there's nothing to balance.
-function roomingDeviation(roomers: Record<Office, number>, patients: Record<Office, number>, open: Record<Office, boolean>) {
+// Each office's share of the half's work: half by how many providers are
+// seeing patients there, half by how many patients they're expected to see.
+// A telehealth-only provider (0 expected patients) counts for neither.
+function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
+  const providers = {} as Record<Office, number>;
+  const patients = {} as Record<Office, number>;
+  for (const o of OFFICES) {
+    const seeing = day.halves[half][o].providers.map((p) => expectedPatientsPerHalf(p.provider.name, day.weekday)).filter((n) => n > 0);
+    providers[o] = seeing.length;
+    patients[o] = seeing.reduce((a, b) => a + b, 0);
+  }
+  const totalProviders = providers.BETHESDA + providers.GERMANTOWN;
+  const totalPatients = patients.BETHESDA + patients.GERMANTOWN;
+  const load = {} as Record<Office, number>;
+  for (const o of OFFICES) {
+    load[o] =
+      totalProviders === 0 ? 1 / OFFICES.length : 0.5 * (providers[o] / totalProviders) + 0.5 * (totalPatients > 0 ? patients[o] / totalPatients : providers[o] / totalProviders);
+  }
+  return load;
+}
+
+// Most rooming staff an office can use this half (see ROOMING_PER_PROVIDER).
+function officeCap(day: DaySchedule, half: Half): Record<Office, number> {
+  const cap = {} as Record<Office, number>;
+  for (const o of OFFICES) {
+    cap[o] = ROOMING_PER_PROVIDER * day.halves[half][o].providers.filter((p) => expectedPatientsPerHalf(p.provider.name, day.weekday) > 0).length;
+  }
+  return cap;
+}
+
+// How far each open office's useful rooming (capped — see officeCap) is
+// from its share of the half's useful rooming, in people. Empty when fewer
+// than two offices are open — with one office there's nothing to balance.
+function roomingDeviation(roomers: Record<Office, number>, load: Record<Office, number>, open: Record<Office, boolean>, cap: Record<Office, number>) {
   if (!OFFICES.every((o) => open[o])) return null;
-  const total = roomers.BETHESDA + roomers.GERMANTOWN;
-  const load = patients.BETHESDA + patients.GERMANTOWN;
+  const useful = {} as Record<Office, number>;
+  for (const o of OFFICES) useful[o] = Math.min(roomers[o], cap[o]);
+  const total = useful.BETHESDA + useful.GERMANTOWN;
   const dev = {} as Record<Office, number>;
-  for (const o of OFFICES) dev[o] = roomers[o] - (load > 0 ? (total * patients[o]) / load : total / OFFICES.length);
+  for (const o of OFFICES) dev[o] = useful[o] - total * load[o];
   return dev;
 }
 
-function balanceCost(roomers: Record<Office, number>, patients: Record<Office, number>, open: Record<Office, boolean>, weekDev: Record<Office, number>) {
-  const dev = roomingDeviation(roomers, patients, open);
-  if (!dev) return 0;
-  const total = roomers.BETHESDA + roomers.GERMANTOWN;
+function balanceCost(
+  roomers: Record<Office, number>,
+  load: Record<Office, number>,
+  open: Record<Office, boolean>,
+  cap: Record<Office, number>,
+  weekDev: Record<Office, number>
+) {
   let cost = 0;
+  for (const o of OFFICES) {
+    if (!open[o]) continue;
+    cost += W_OVER_CAP * Math.max(0, roomers[o] - cap[o]) + W_UNDER_CAP * Math.max(0, cap[o] - roomers[o]);
+  }
+  const dev = roomingDeviation(roomers, load, open, cap);
+  if (!dev) return cost;
   for (const o of OFFICES) {
     cost += W_BALANCE * dev[o] ** 2;
     cost += W_WEEK_BALANCE * ((weekDev[o] + dev[o]) ** 2 - weekDev[o] ** 2);
-    if (roomers[o] === 0 && total >= OFFICES.length) cost += W_EMPTY_OFFICE;
   }
   return cost;
 }
@@ -270,6 +341,8 @@ function planDay(
   // rooming) — and each office's expected patients.
   const open = {} as Record<Half, Record<Office, boolean>>;
   const patients = {} as Record<Half, Record<Office, number>>;
+  const load = { AM: officeLoad(day, "AM"), PM: officeLoad(day, "PM") };
+  const cap = { AM: officeCap(day, "AM"), PM: officeCap(day, "PM") };
   const fixedRooming = {} as Record<Half, Record<Office, number>>;
   const flexCount = { AM: 0, PM: 0 } as Record<Half, number>;
   for (const half of HALVES) {
@@ -304,13 +377,22 @@ function planDay(
       c.office && c.role ? { office: c.office, role: c.role, providerId: null, providerName: null } : null;
     const out: Option[] = [];
     for (const am of choices("AM")) {
-      for (const pm of choices("PM")) {
+      // Leaving at lunch: only from a movable afternoon, when the morning's
+      // office closes for the afternoon.
+      const pmChoices = choices("PM");
+      if (s.PM.fixed === undefined && am.office && !open.PM[am.office]) pmChoices.push({ office: null, role: null, flex: true });
+      for (const pm of pmChoices) {
         let cost = 0;
+        if (pm.flex && pm.office === null) cost += W_LEAVE_AT_LUNCH;
         if (isFarDay(p.preferred, asPlacement(am), asPlacement(pm))) cost += W_FAR_DAY * (1 + FAR_DAY_FAIRNESS * (priorFarDays.get(p.id) ?? 0));
-        if (isSwitch(asPlacement(am), asPlacement(pm))) cost += W_SWITCH;
+        if (isSwitch(asPlacement(am), asPlacement(pm))) {
+          cost += W_SWITCH;
+          if (pm.office !== p.preferred) cost += W_FAR_AFTERNOON;
+        }
         for (const [h, c] of [["AM", am], ["PM", pm]] as const) {
           const cur = s[h].current;
           if (c.flex && (!cur || cur.office !== c.office || cur.role !== "ROOMING")) cost += W_MOVE;
+          if (c.flex && c.office && p.staple && c.office !== p.staple) cost += W_STAPLE_AWAY;
         }
         out.push({ office: { AM: am.office, PM: pm.office }, role: { AM: am.role, PM: pm.role }, flex: { AM: am.flex, PM: pm.flex }, cost });
       }
@@ -323,15 +405,16 @@ function planDay(
   // is per person, so this finds the true best combination.
   type Entry = { cost: number; back: { prevKey: string; opt: number } | null };
   const personOptions = movable.map(optionsFor);
-  const layers: Map<string, Entry>[] = [new Map([["0,0", { cost: 0, back: null }]])];
+  const layers: Map<string, Entry>[] = [new Map([["0,0,0", { cost: 0, back: null }]])];
   personOptions.forEach((opts) => {
     const next = new Map<string, Entry>();
     for (const [key, entry] of layers[layers.length - 1]) {
-      const [bA, bP] = key.split(",").map(Number);
+      const [bA, bP, offP] = key.split(",").map(Number);
       opts.forEach((opt, i) => {
         const nA = bA + (opt.flex.AM && opt.office.AM === "BETHESDA" ? 1 : 0);
         const nP = bP + (opt.flex.PM && opt.office.PM === "BETHESDA" ? 1 : 0);
-        const nk = `${nA},${nP}`;
+        const nOff = offP + (opt.flex.PM && opt.office.PM === null ? 1 : 0);
+        const nk = `${nA},${nP},${nOff}`;
         const cost = entry.cost + opt.cost;
         const existing = next.get(nk);
         if (!existing || cost < existing.cost - 1e-9) next.set(nk, { cost, back: { prevKey: key, opt: i } });
@@ -340,21 +423,21 @@ function planDay(
     layers.push(next);
   });
 
-  const roomersFor = (half: Half, bethesdaFlex: number): Record<Office, number> => {
-    // A movable person this half is rooming at whichever office is open; if
-    // only Germantown is, they're all there.
-    const flexAtB = open[half].BETHESDA ? bethesdaFlex : 0;
-    return { BETHESDA: fixedRooming[half].BETHESDA + flexAtB, GERMANTOWN: fixedRooming[half].GERMANTOWN + (flexCount[half] - flexAtB) };
-  };
+  // Movable people this half not in Bethesda and not leaving at lunch are
+  // in Germantown (options never pick a closed office).
+  const roomersFor = (half: Half, bethesdaFlex: number, leaving: number): Record<Office, number> => ({
+    BETHESDA: fixedRooming[half].BETHESDA + bethesdaFlex,
+    GERMANTOWN: fixedRooming[half].GERMANTOWN + (flexCount[half] - bethesdaFlex - leaving),
+  });
 
-  let bestKey = "0,0";
+  let bestKey = "0,0,0";
   let bestCost = Infinity;
   for (const [key, entry] of layers[layers.length - 1]) {
-    const [bA, bP] = key.split(",").map(Number);
+    const [bA, bP, offP] = key.split(",").map(Number);
     const cost =
       entry.cost +
-      balanceCost(roomersFor("AM", bA), patients.AM, open.AM, weekDev) +
-      balanceCost(roomersFor("PM", bP), patients.PM, open.PM, weekDev);
+      balanceCost(roomersFor("AM", bA, 0), load.AM, open.AM, cap.AM, weekDev) +
+      balanceCost(roomersFor("PM", bP, offP), load.PM, open.PM, cap.PM, weekDev);
     if (cost < bestCost - 1e-9) {
       bestCost = cost;
       bestKey = key;
@@ -378,8 +461,8 @@ function planDay(
       let suggested: Placement | null;
       if (s.fixed !== undefined) suggested = s.fixed;
       else {
-        const office = chosen.get(p.id)!.office[half]!;
-        suggested = { office, role: "ROOMING", providerId: null, providerName: null };
+        const office = chosen.get(p.id)!.office[half];
+        suggested = office ? { office, role: "ROOMING", providerId: null, providerName: null } : null;
       }
       const locked = s.fixed !== undefined && !scribeFills.has(`${half}|${p.id}`);
       return { staffId: p.id, name: p.name, preferred: p.preferred, current: s.current, suggested, locked, changed: !samePlacement(s.current, suggested) };
@@ -417,24 +500,127 @@ function planDay(
         roomingBefore: slot.rooming.length,
       };
     }
-    devAfter[half] = roomingDeviation(roomersAfter, patients[half], open[half]);
+    devAfter[half] = roomingDeviation(roomersAfter, load[half], open[half], cap[half]);
     halves[half] = { cells, offices };
   }
 
   return { day: { date, skipped: null, halves }, devAfter };
 }
 
+// The main reason behind one suggested move, for the manager reading it:
+// a doctor's empty scribe spot, keeping someone at their own office all
+// day, saving a mid-day drive, or otherwise the imbalance (in the schedule
+// as it stands) that it evens out. "Closer to home" only when it actually
+// takes the far office out of their day — half a day back home with the
+// other half still far away saves no driving, so that's a workload move.
+function changeReason(cell: PlanCell, otherCell: PlanCell, otherHalfName: Half, offices: Record<Office, OfficeView>): string {
+  const to = cell.suggested;
+  if (!to) return "Their morning office is closed this afternoon and the other office doesn't need them";
+  if (to.role === "SCRIBE") return `${to.providerName ?? "The doctor"} has no scribe otherwise`;
+  const otherHalf = otherCell.suggested;
+  // Only a drive saved against where they already are the other half — if
+  // that half is moving too, the pair of moves is about something else.
+  const savesDrive =
+    otherHalf !== null && otherHalf.office === to.office && otherCell.current?.office === to.office && cell.current?.office !== to.office;
+  const allDayHome = to.office === cell.preferred && (otherHalf === null || otherHalf.office === cell.preferred);
+  if (allDayHome) return savesDrive ? "At their own office all day, no mid-day drive" : "At their own office all day";
+  if (savesDrive) return `Same office as their ${HALF_LABELS[otherHalfName].toLowerCase()}, so no mid-day drive`;
+  // What each office would have under the rest of the plan if this one
+  // person stayed put — other moves the same half (a roomer pulled in to
+  // scribe, say) are often what makes this one necessary.
+  const from = cell.current?.office;
+  const describeOffice = (o: Office, delta: number) => `${OFFICE_LABELS[o]} ~${offices[o].patients} patients with ${offices[o].rooming.length + delta} rooming`;
+  const fromPart = from && from !== to.office && offices[from].open ? `, ${describeOffice(from, 1)}` : "";
+  return `Evens out the workload — otherwise ${describeOffice(to.office, -1)}${fromPart}`;
+}
+
+function describeProviderChanges(
+  dates: string[],
+  absences: { date: string; half: string; surgery: boolean; lateMinutes: number | null; provider: { id: string; name: string; active: boolean } }[],
+  autoOverrides: { date: string; half: string; provider: { id: string; name: string; active: boolean } }[],
+  slots: { providerId: string; weekday: number; half: string; surgery: boolean }[]
+): ProviderChange[] {
+  const halfWord = (h: string) => (h === "AM" ? "morning" : "afternoon");
+  // Only absences from a half they'd actually be working — a day off they
+  // never had scheduled isn't news.
+  const scheduled = (providerId: string, date: string, half: string) => {
+    const weekday = weekdayIndex(date);
+    return slots.some((s) => s.providerId === providerId && s.weekday === weekday && (half === "ALL" || half === "CUSTOM" || s.half === half));
+  };
+  const out: (ProviderChange & { order: number })[] = [];
+  for (const a of absences) {
+    if (!a.provider.active || !scheduled(a.provider.id, a.date, a.half)) continue;
+    const what = a.surgery ? "in surgery" : "out";
+    const text =
+      a.half === "CUSTOM"
+        ? `running late${a.lateMinutes ? ` (~${a.lateMinutes} min)` : ""}`
+        : a.half === "ALL"
+          ? `${what} all day`
+          : `${what} in the ${halfWord(a.half)}`;
+    out.push({ date: a.date, provider: a.provider.name, text, order: a.half === "PM" ? 1 : 0 });
+  }
+  for (const o of autoOverrides) {
+    if (!o.provider.active) continue;
+    out.push({ date: o.date, provider: o.provider.name, text: `seeing patients in the ${halfWord(o.half)} instead of surgery`, order: o.half === "PM" ? 1 : 0 });
+  }
+  // "Out in the morning" + "out in the afternoon" the same day reads better
+  // as one "out all day".
+  for (const c of [...out]) {
+    if (!c.text.endsWith(" in the morning")) continue;
+    const verb = c.text.slice(0, -" in the morning".length);
+    const pm = out.find((d) => d.date === c.date && d.provider === c.provider && d.text === `${verb} in the afternoon`);
+    if (!pm) continue;
+    out.splice(out.indexOf(pm), 1);
+    c.text = `${verb} all day`;
+  }
+  return out
+    .filter((c) => dates.includes(c.date))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order || a.provider.localeCompare(b.provider))
+    .map(({ order: _order, ...c }) => c);
+}
+
+// The week's one-off doctor changes, plus a fingerprint of every doctor's
+// weekly template (an edit there changes the plan too, though it isn't a
+// one-off). Cheap enough for Home to check on every visit (see
+// components/ProposedWeekButton.tsx), which reopens the proposed schedule
+// for a manager when anything here is new to them.
+export async function getProviderChanges(monday: string): Promise<{ changes: ProviderChange[]; templateKey: string }> {
+  const dates = weekDates(monday);
+  const [absences, autoOverrides, slots] = await Promise.all([
+    prisma.providerAbsence.findMany({ where: { date: { in: dates } }, include: { provider: true } }),
+    prisma.providerAutoOverride.findMany({ where: { date: { in: dates } }, include: { provider: true } }),
+    prisma.providerScheduleSlot.findMany({ where: { office: { not: null } } }),
+  ]);
+  const template = slots
+    .map((s) => `${s.providerId}:${s.weekday}:${s.half}:${s.office}:${s.surgery ? 1 : 0}`)
+    .sort()
+    .join("|");
+  let hash = 0;
+  for (let i = 0; i < template.length; i++) hash = (Math.imul(hash, 31) + template.charCodeAt(i)) | 0;
+  return { changes: describeProviderChanges(dates, absences, autoOverrides, slots), templateKey: `template:${(hash >>> 0).toString(36)}` };
+}
+
+export const providerChangeKey = (c: ProviderChange) => `${c.date}|${c.provider}|${c.text}`;
+
 export async function buildWeekPlan(monday: string): Promise<WeekPlan> {
   const dates = weekDates(monday);
   const today = easternToday();
-  const [staff, workingHolidays, schedules] = await Promise.all([
+  const [staff, workingHolidays, schedules, { changes: providerChanges }] = await Promise.all([
     prisma.staff.findMany({ where: { active: true } }),
     getWorkingHolidays(dates),
     Promise.all(dates.map((d) => getDaySchedule(d))),
+    getProviderChanges(monday),
   ]);
   const roster: Person[] = staff
     .filter((s) => PREFERRED_OFFICE[s.name])
-    .map((s) => ({ id: s.id, name: s.name, kind: s.kind, canScribe: s.canScribe, preferred: PREFERRED_OFFICE[s.name] }))
+    .map((s) => ({
+      id: s.id,
+      name: s.name,
+      kind: s.kind,
+      canScribe: s.canScribe,
+      preferred: PREFERRED_OFFICE[s.name],
+      staple: OFFICE_STAPLES[s.name] ?? null,
+    }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   const weekDev: Record<Office, number> = { BETHESDA: 0, GERMANTOWN: 0 };
@@ -457,21 +643,28 @@ export async function buildWeekPlan(monday: string): Promise<WeekPlan> {
 
     const halves = result.day.halves;
     for (const half of HALVES) {
-      for (const c of halves[half].cells) {
-        if (c.changed && c.suggested) {
-          changes.push({ key: planChangeKey(date, half, c.staffId), date, half, staffId: c.staffId, name: c.name, from: c.current, to: c.suggested });
-        }
-      }
+      const other: Half = half === "AM" ? "PM" : "AM";
+      halves[half].cells.forEach((c, j) => {
+        if (!c.changed) return;
+        changes.push({
+          key: planChangeKey(date, half, c.staffId),
+          date,
+          half,
+          staffId: c.staffId,
+          name: c.name,
+          from: c.current,
+          to: c.suggested,
+          reason: changeReason(c, halves[other].cells[j], other, halves[half].offices),
+        });
+      });
       // Balance before: the schedule as it stands, everyone in rooming counted.
       const roomersBefore = {} as Record<Office, number>;
-      const patients = {} as Record<Office, number>;
       const open = {} as Record<Office, boolean>;
       for (const o of OFFICES) {
         roomersBefore[o] = day.halves[half][o].rooming.length;
-        patients[o] = officePatients(day, half, o);
         open[o] = isOpen(day, half, o);
       }
-      const devBefore = roomingDeviation(roomersBefore, patients, open);
+      const devBefore = roomingDeviation(roomersBefore, officeLoad(day, half), open, officeCap(day, half));
       if (devBefore && Math.abs(devBefore.BETHESDA) >= 1) before.unevenHalves++;
       const devAfter = result.devAfter[half];
       if (devAfter && Math.abs(devAfter.BETHESDA) >= 1) after.unevenHalves++;
@@ -490,10 +683,16 @@ export async function buildWeekPlan(monday: string): Promise<WeekPlan> {
     });
   });
 
-  return { monday, days, changes, before, after };
+  return { monday, providerChanges, days, changes, before, after };
 }
 
-async function writePlacement(date: string, half: Half, staffId: string, to: Placement) {
+// null = take them off that half: the same AutoOverride as someone removing
+// themselves from a computed spot on Home, so it's undone the same way.
+async function writePlacement(date: string, half: Half, staffId: string, to: Placement | null) {
+  if (!to) {
+    await prisma.autoOverride.upsert({ where: { staffId_date_half: { staffId, date, half } }, create: { staffId, date, half }, update: {} });
+    return true;
+  }
   if (to.role === "SCRIBE") {
     const taken = await prisma.assignment.findFirst({ where: { date, half, role: "SCRIBE", providerId: to.providerId, NOT: { staffId } } });
     if (taken) return false;
@@ -526,8 +725,8 @@ export async function applyWeekPlan(monday: string, keys: string[] | null) {
     const halves = day.halves;
     const targets = HALVES.flatMap((half) =>
       halves[half].cells
-        .filter((c) => !c.locked && c.suggested && (!c.changed || selected.has(planChangeKey(day.date, half, c.staffId))))
-        .map((c) => ({ half, staffId: c.staffId, to: c.suggested!, changed: c.changed }))
+        .filter((c) => !c.locked && (c.suggested || c.changed) && (!c.changed || selected.has(planChangeKey(day.date, half, c.staffId))))
+        .map((c) => ({ half, staffId: c.staffId, to: c.suggested, changed: c.changed }))
     );
     if (!targets.some((t) => t.changed)) continue;
 
@@ -538,7 +737,7 @@ export async function applyWeekPlan(monday: string, keys: string[] | null) {
       const off = targets.filter((t) => !samePlacement(toPlacement(findStaffPosition(live, t.half, t.staffId), providerNames), t.to));
       if (off.length === 0) break;
       for (const t of off) {
-        if (!isOpen(live, t.half, t.to.office) || !(await writePlacement(day.date, t.half, t.staffId, t.to))) {
+        if ((t.to && !isOpen(live, t.half, t.to.office)) || !(await writePlacement(day.date, t.half, t.staffId, t.to))) {
           if (round === 0) skipped++;
           continue;
         }

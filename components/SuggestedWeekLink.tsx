@@ -10,7 +10,7 @@ export default function SuggestedWeekLink({ monday }: { monday: string }) {
   if (!current?.isManager) return null;
   return (
     <Link href={`/suggested-week/${monday}`} className="text-xs font-bold opacity-50 hover:opacity-100">
-      Suggested schedule →
+      Proposed schedule →
     </Link>
   );
 }

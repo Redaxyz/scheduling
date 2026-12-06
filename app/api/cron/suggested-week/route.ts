@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
   const range = `${formatShort(monday)} – ${formatShort(addDays(monday, 4))}`;
   const n = plan.changes.length;
   const message: PushMessage = {
-    title: "Next week's suggested schedule",
+    title: "Next week's proposed schedule",
     body:
       n > 0
         ? `${n} suggested change${n === 1 ? "" : "s"} for ${range}. Tap to review and apply.`

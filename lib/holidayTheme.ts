@@ -310,11 +310,25 @@ function themesWeek(o: Occurrence, monday: number): boolean {
   return hasWeekdayBetween(o, monday, monday + 4);
 }
 
+// A holiday's theme switched off early one year: from that day (midnight
+// Eastern) on, that year's run of it is plain. Hanukkah 2026 ran Dec 5-12,
+// but the office wanted it off from Monday Dec 7.
+const ENDED_EARLY: { key: HolidayKey; from: string }[] = [{ key: "hanukkah", from: "2026-12-07" }];
+
+function endedEarly(o: Occurrence, today: number): boolean {
+  return ENDED_EARLY.some((e) => {
+    const from = dayNumber(e.from);
+    // The same run of the holiday: the cutoff falls within a couple of
+    // weeks of it (its themed weeks), and today is on or after the cutoff.
+    return e.key === o.key && today >= from && from >= o.start - 14 && from <= o.end + 14;
+  });
+}
+
 // The holiday theme for a given day (YYYY-MM-DD), or null on an ordinary day.
 export function holidayFor(date: string): HolidayKey | null {
   const year = Number(date.slice(0, 4));
   const today = dayNumber(date);
-  const all = occurrences([year - 1, year, year + 1]);
+  const all = occurrences([year - 1, year, year + 1]).filter((o) => !endedEarly(o, today));
   const order = Object.keys(HOLIDAY_THEMES);
 
   // On a holiday itself: the shortest one that day, then list order.

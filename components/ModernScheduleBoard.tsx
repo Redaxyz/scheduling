@@ -18,6 +18,7 @@ import { useDemoHolidayFor, useHoliday } from "@/components/HolidayProvider";
 import { officeIsDark } from "@/lib/holidayTheme";
 import { doctorColor, MY_PILL, staffPill } from "@/lib/homeColors";
 import DayNote, { type DayNoteData } from "@/components/DayNote";
+import ProposedWeekButton from "@/components/ProposedWeekButton";
 import { DropZone, Pill, SwapControl, TakeRoleButton, lateTag, moveStaff, postJSON, type DropTarget } from "@/components/scheduleShared";
 
 const SWAP_POLL_MS = 8000;
@@ -207,6 +208,9 @@ export default function ModernScheduleBoard({ date, day, freeStaff, note, workin
               Jump to today
             </Link>
           )}
+          <div>
+            <ProposedWeekButton dark={btDark} />
+          </div>
           {current && isBirthday(current.name, date) && (
             <div className="mt-1 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-extrabold text-slate-900 shadow-sm" style={{ background: BIRTHDAY_FILL }}>
               🎉 Happy birthday, {current.name}! {BIRTHDAY_CAKE}
