@@ -319,7 +319,7 @@ export default function SuggestedWeekView({ plan }: { plan: WeekPlan }) {
                 {day.skipped && <span className="font-bold opacity-50"> · {day.skipped}</span>}
               </h2>
               {day.halves && (
-                <div className="mt-1.5 grid gap-3 lg:grid-cols-2">
+                <div className="mt-1.5 grid gap-3">
                   {HALVES.map((half) => (
                     <div key={half}>
                       <div className="mb-1 text-[11px] font-bold uppercase tracking-wide opacity-50">{HALF_LABELS[half]}</div>
