@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { findStaffPosition, getDaySchedule, type DaySchedule, type PositionRef } from "./schedule";
+import { roomingDeviation } from "./boardSpot";
 import { easternToday, weekDates, weekdayIndex } from "./date";
 import { isFederalHoliday } from "./holidays";
 import { getWorkingHolidays } from "./workingHolidays";
@@ -21,9 +22,10 @@ import {
 // The weekly planner: a suggested placement for the people in
 // PREFERRED_OFFICE across a whole Mon-Fri week, built from that week's
 // provider templates, provider absences and staff absences as they stand
-// right now. Nothing here writes anything until a manager applies it (see
-// applyWeekPlan), and then only as ordinary Assignment rows, so every
-// suggestion can still be undone one placement at a time from Home.
+// right now. Nothing here writes anything: it's the starting point of the
+// proposed-schedule grid (lib/weekBoard.ts), where a manager adjusts it and
+// applies the result as ordinary Assignment rows, so every placement can
+// still be undone one at a time from Home.
 //
 // What it fixes in place (never moves):
 //  - anyone scribing a doctor who's in, including a scribe following their
@@ -193,7 +195,7 @@ const officePatients = (day: DaySchedule, half: Half, office: Office) =>
 // Each office's share of the half's work: half by how many providers are
 // seeing patients there, half by how many patients they're expected to see.
 // A telehealth-only provider (0 expected patients) counts for neither.
-function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
+export function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
   const providers = {} as Record<Office, number>;
   const patients = {} as Record<Office, number>;
   for (const o of OFFICES) {
@@ -212,25 +214,12 @@ function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
 }
 
 // Most rooming staff an office can use this half (see ROOMING_PER_PROVIDER).
-function officeCap(day: DaySchedule, half: Half): Record<Office, number> {
+export function officeCap(day: DaySchedule, half: Half): Record<Office, number> {
   const cap = {} as Record<Office, number>;
   for (const o of OFFICES) {
     cap[o] = ROOMING_PER_PROVIDER * day.halves[half][o].providers.filter((p) => expectedPatientsPerHalf(p.provider.name, day.weekday) > 0).length;
   }
   return cap;
-}
-
-// How far each open office's useful rooming (capped — see officeCap) is
-// from its share of the half's useful rooming, in people. Empty when fewer
-// than two offices are open — with one office there's nothing to balance.
-function roomingDeviation(roomers: Record<Office, number>, load: Record<Office, number>, open: Record<Office, boolean>, cap: Record<Office, number>) {
-  if (!OFFICES.every((o) => open[o])) return null;
-  const useful = {} as Record<Office, number>;
-  for (const o of OFFICES) useful[o] = Math.min(roomers[o], cap[o]);
-  const total = useful.BETHESDA + useful.GERMANTOWN;
-  const dev = {} as Record<Office, number>;
-  for (const o of OFFICES) dev[o] = useful[o] - total * load[o];
-  return dev;
 }
 
 function balanceCost(
@@ -606,6 +595,12 @@ export async function getProviderChanges(monday: string): Promise<{ changes: Pro
 export const providerChangeKey = (c: ProviderChange) => `${c.date}|${c.provider}|${c.text}`;
 
 export async function buildWeekPlan(monday: string): Promise<WeekPlan> {
+  return (await planWeek(monday)).plan;
+}
+
+// The plan plus the live day schedules it was built from, for the
+// proposed-schedule grid (lib/weekBoard.ts), which needs both.
+export async function planWeek(monday: string): Promise<{ plan: WeekPlan; schedules: DaySchedule[] }> {
   const dates = weekDates(monday);
   const today = easternToday();
   const [staff, workingHolidays, schedules, { changes: providerChanges }] = await Promise.all([
@@ -686,69 +681,5 @@ export async function buildWeekPlan(monday: string): Promise<WeekPlan> {
     });
   });
 
-  return { monday, providerChanges, days, changes, before, after };
-}
-
-// null = take them off that half: the same AutoOverride as someone removing
-// themselves from a computed spot on Home, so it's undone the same way.
-async function writePlacement(date: string, half: Half, staffId: string, to: Placement | null) {
-  if (!to) {
-    await prisma.autoOverride.upsert({ where: { staffId_date_half: { staffId, date, half } }, create: { staffId, date, half }, update: {} });
-    return true;
-  }
-  if (to.role === "SCRIBE") {
-    const taken = await prisma.assignment.findFirst({ where: { date, half, role: "SCRIBE", providerId: to.providerId, NOT: { staffId } } });
-    if (taken) return false;
-  }
-  await prisma.assignment.upsert({
-    where: { staffId_date_half: { staffId, date, half } },
-    create: { date, half, office: to.office, role: to.role, staffId, providerId: to.providerId },
-    update: { office: to.office, role: to.role, providerId: to.providerId },
-  });
-  return true;
-}
-
-// Writes the chosen suggestions (`keys`, or every change if null) as
-// Assignment rows. The plan is rebuilt here from live data rather than
-// trusted from the browser, so a key that no longer matches a suggestion
-// (someone called out since the page loaded, say) is just skipped. On any
-// day something's applied, the plan's unchanged spots are re-checked
-// afterwards too and pinned if they drifted — the computed defaults
-// (autopopulate especially) react to who's where, so moving one person can
-// otherwise nudge another off the plan.
-export async function applyWeekPlan(monday: string, keys: string[] | null) {
-  const plan = await buildWeekPlan(monday);
-  const selected = new Set(keys ?? plan.changes.map((c) => c.key));
-  let applied = 0;
-  let pinned = 0;
-  let skipped = 0;
-
-  for (const day of plan.days) {
-    if (day.skipped || !day.halves) continue;
-    const halves = day.halves;
-    const targets = HALVES.flatMap((half) =>
-      halves[half].cells
-        .filter((c) => !c.locked && (c.suggested || c.changed) && (!c.changed || selected.has(planChangeKey(day.date, half, c.staffId))))
-        .map((c) => ({ half, staffId: c.staffId, to: c.suggested, changed: c.changed }))
-    );
-    if (!targets.some((t) => t.changed)) continue;
-
-    for (let round = 0; round < 3; round++) {
-      const live = await getDaySchedule(day.date);
-      const providerNames = new Map<string, string>();
-      for (const half of HALVES) for (const o of OFFICES) for (const p of live.halves[half][o].providers) providerNames.set(p.provider.id, p.provider.name);
-      const off = targets.filter((t) => !samePlacement(toPlacement(findStaffPosition(live, t.half, t.staffId), providerNames), t.to));
-      if (off.length === 0) break;
-      for (const t of off) {
-        if ((t.to && !isOpen(live, t.half, t.to.office)) || !(await writePlacement(day.date, t.half, t.staffId, t.to))) {
-          if (round === 0) skipped++;
-          continue;
-        }
-        if (round === 0 && t.changed) applied++;
-        else pinned++;
-      }
-    }
-  }
-
-  return { applied, pinned, skipped };
+  return { plan: { monday, providerChanges, days, changes, before, after }, schedules };
 }
