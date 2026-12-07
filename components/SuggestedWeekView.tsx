@@ -40,6 +40,14 @@ const HALF_BADGE: Record<Half, string> = { AM: "bg-amber-200 text-amber-900", PM
 const PLAN_OUTLINE = "outline-amber-500";
 const MINE_OUTLINE = "outline-violet-600";
 
+// Each office's staples wear its color: white pills for Bethesda's, black
+// for Germantown's. Everyone else keeps their own color.
+function pillLook(person: BoardPerson): { className: string; style: CSSProperties } {
+  if (person.staple === "BETHESDA") return { className: "text-slate-800 ring-1 ring-inset ring-slate-300", style: { background: "#ffffff" } };
+  if (person.staple === "GERMANTOWN") return { className: "text-white", style: { background: "#111111" } };
+  return { className: "text-slate-700", style: { background: person.color } };
+}
+
 const chipKey = (date: string, half: Half, staffId: string) => `${date}|${half}|${staffId}`;
 
 function zoneAt(x: number, y: number): ZoneHit | null {
@@ -377,12 +385,12 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
             : undefined
         }
         title={title}
-        className={`inline-flex max-w-full select-none items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold text-slate-700 ${
+        className={`inline-flex max-w-full select-none items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold ${pillLook(person).className} ${
           editable ? "cursor-grab touch-none active:cursor-grabbing" : ""
         } ${changed ? `outline outline-2 outline-offset-1 ${isPlanned ? PLAN_OUTLINE : MINE_OUTLINE}` : ""} ${isPicked ? "ring-2 ring-slate-700 ring-offset-1" : ""} ${
           isDragged ? "opacity-25" : ""
         }`}
-        style={{ background: person.color }}
+        style={pillLook(person).style}
       >
         <span className="truncate">{person.name}</span>
       </span>
@@ -789,8 +797,8 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           style={{ width: dragging.w, transform: `translate(${dragging.x}px, ${dragging.y}px)` }}
         >
           <span
-            className="flex w-full -rotate-3 scale-110 items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold text-slate-700 shadow-xl ring-1 ring-black/10"
-            style={{ background: dragging.person.color }}
+            className={`flex w-full -rotate-3 scale-110 items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold shadow-xl ring-1 ring-black/10 ${pillLook(dragging.person).className}`}
+            style={pillLook(dragging.person).style}
           >
             {dragging.person.name}
           </span>

@@ -4,7 +4,7 @@ import { planChangeKey, planWeek, type PlanMetrics, type ProviderChange } from "
 import { setStaffHalfOut } from "./staffAbsence";
 import { weekDates } from "./date";
 import { sameSpot, type BoardSpot } from "./boardSpot";
-import { HALVES, OFFICES, type Half, type Office } from "./types";
+import { HALVES, OFFICES, OFFICE_STAPLES, type Half, type Office } from "./types";
 
 export type { BoardSpot };
 
@@ -15,7 +15,9 @@ export type { BoardSpot };
 // (lib/suggestedWeek.ts) and a manager drags people around from there; on
 // submit, every spot that differs from the live schedule is written here.
 
-export type BoardPerson = { id: string; name: string; color: string; isXray: boolean; canScribe: boolean };
+// staple: the office this person is a fixture of (OFFICE_STAPLES), shown as
+// a white (Bethesda) or black (Germantown) pill.
+export type BoardPerson = { id: string; name: string; color: string; isXray: boolean; canScribe: boolean; staple: Office | null };
 
 export type BoardHalf = {
   open: Record<Office, boolean>;
@@ -100,7 +102,7 @@ export async function buildWeekBoard(monday: string): Promise<WeekBoard> {
 
   const people = staff
     .filter((s) => inBoard.has(s.id))
-    .map((s) => ({ id: s.id, name: s.name, color: s.color, isXray: s.kind === "XRAY", canScribe: s.canScribe }))
+    .map((s) => ({ id: s.id, name: s.name, color: s.color, isXray: s.kind === "XRAY", canScribe: s.canScribe, staple: OFFICE_STAPLES[s.name] ?? null }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
   return { monday, people, days, providerChanges: plan.providerChanges, before: plan.before, after: plan.after };
