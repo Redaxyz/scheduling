@@ -253,6 +253,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
       if (!active) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
         active = true;
+        window.getSelection()?.removeAllRanges();
         setPicked(null);
         setDragging({ who, person, w: rect.width, x: ev.clientX - offX, y: ev.clientY - offY });
       }
@@ -397,6 +398,28 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
       s.kind === "PLACED" && s.office === office && s.role === role && (role !== "SCRIBE" || s.providerId === providerId);
     const rooming = chipsWhere(date, half, placedHere("ROOMING"));
     const xray = chipsWhere(date, half, placedHere("XRAY"));
+    // Rooming as one compact box: two columns filled top to bottom, so 4
+    // people are 2x2 and 5 are 3 + 2, with light lines between everyone.
+    const roomingBox = (list: BoardPerson[]) => {
+      const rows = Math.ceil(list.length / 2);
+      const cols = list.length > 1 ? 2 : 1;
+      return (
+        <div className="grid grid-flow-col" style={{ gridTemplateRows: `repeat(${rows}, minmax(23px, auto))`, gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {list.map((p, i) => {
+            const lastInColumn = i % rows === rows - 1 || i === list.length - 1;
+            const firstColumn = cols === 2 && i < rows;
+            return (
+              <div
+                key={p.id}
+                className={`flex min-w-0 items-center px-0.5 ${lastInColumn ? "" : "border-b border-slate-200/80"} ${firstColumn ? "border-r border-slate-200/80" : ""}`}
+              >
+                {chip(p, date, half)}
+              </div>
+            );
+          })}
+        </div>
+      );
+    };
     const stack = (list: BoardPerson[], empty: ReactNode) => (
       <div className="divide-y divide-slate-200/80">
         {list.map((p) => (
@@ -450,7 +473,8 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           half,
           spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
           className: `${cellLines(half)} px-1 py-0.5`,
-          children: stack(rooming, <span className="text-[10px] font-bold text-amber-600">nobody</span>),
+          children:
+            rooming.length === 0 ? <span className="text-[10px] font-bold text-amber-600">nobody</span> : roomingBox(rooming),
         })}
         {zone({
           id: `${id}|xray`,
@@ -510,7 +534,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
   );
 
   return (
-    <div className="relative left-1/2 w-bleed -translate-x-1/2" onClick={() => setPicked(null)}>
+    // select-none: a stray text selection (a doctor's name, say) turns the
+    // next press into the browser dragging that text instead of a pill.
+    <div className="relative left-1/2 w-bleed -translate-x-1/2 select-none" onClick={() => setPicked(null)} onDragStart={(e) => e.preventDefault()}>
       <div className="mx-auto max-w-[1600px] space-y-2 px-4 sm:px-8">
         <MobileDateBar
           label={range}
@@ -613,7 +639,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
 
         <div className="overflow-x-auto pb-2">
           {/* Out shrinks to whoever's in it (just its header when nobody's out). */}
-          <div className="grid min-w-[1000px] grid-cols-[4.75rem_fit-content(12rem)_minmax(10.5rem,2fr)_minmax(5rem,1fr)_minmax(4rem,0.7fr)_minmax(10.5rem,2fr)_minmax(5rem,1fr)_minmax(4rem,0.7fr)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
+          <div className="grid min-w-[1100px] grid-cols-[4.75rem_fit-content(12rem)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
             <div className="row-span-2 border-b border-r border-slate-300" />
             <div className="row-span-2 border-b border-r border-slate-300 bg-red-600 px-2 py-1 text-xs font-extrabold text-white">Out</div>
             {OFFICES.map((o) => (
