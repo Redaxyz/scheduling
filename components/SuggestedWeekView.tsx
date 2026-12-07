@@ -7,6 +7,7 @@ import { useWhoAmI } from "@/lib/whoami";
 import { addDays, formatDayShort, formatShort } from "@/lib/date";
 import { HALVES, OFFICES, OFFICE_LABELS, type Half, type Office } from "@/lib/types";
 import { OFFICE_COLOR, OFFICE_INK } from "@/lib/colors";
+import { doctorColor, staffPill } from "@/lib/homeColors";
 import { roomingDeviation, sameSpot, type BoardSpot } from "@/lib/boardSpot";
 import type { BoardPerson, WeekBoard } from "@/lib/weekBoard";
 import { CHANGE_NOTICE_KEY, type ChangeNotice } from "./ProposedWeekButton";
@@ -40,10 +41,15 @@ const PLAN_OUTLINE = "outline-amber-500";
 const MINE_OUTLINE = "outline-violet-600";
 
 // Each office's staples wear its color: white pills for Bethesda's, black
-// for Germantown's. Everyone else keeps their own color.
+// for Germantown's. A scribe wears their own doctor's color, as on Home
+// (lib/homeColors.ts), wherever they are, matching the doctor's name color
+// beside them when they're with their usual doctor. Everyone else keeps
+// their own color.
 function pillLook(person: BoardPerson): { className: string; style: CSSProperties } {
   if (person.staple === "BETHESDA") return { className: "text-slate-800 ring-1 ring-inset ring-slate-300", style: { background: "#ffffff" } };
   if (person.staple === "GERMANTOWN") return { className: "text-white", style: { background: "#111111" } };
+  const home = staffPill(person.name, false);
+  if (home) return { className: home.textClassName, style: { background: home.color } };
   return { className: "text-slate-700", style: { background: person.color } };
 }
 
@@ -539,7 +545,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
                   style: needsScribe ? NO_SCRIBE_STRIPES : undefined,
                   children: (
                     <>
-                      <span className="truncate text-[11px] font-extrabold">{p.name.replace(/^Dr\. /, "")}</span>
+                      <span className="truncate text-[11px] font-extrabold" style={{ color: doctorColor(p.name)?.onLight }}>
+                        {p.name.replace(/^Dr\. /, "")}
+                      </span>
                       {scribe
                         ? chip(scribe, date, half)
                         : needsScribe && (
@@ -667,7 +675,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           nextLabel="Next week"
         />
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <div className="min-w-0">
+          <div className="min-w-[20rem] flex-1 basis-0">
             <div className="flex items-center gap-1.5">
               <button type="button" onClick={() => leave(`/suggested-week/${addDays(monday, -7)}`)} aria-label="Previous week" title="Previous week" className={NAV_BTN}>
                 ←
@@ -683,7 +691,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
               <span className="rounded-full px-1.5 text-violet-700 outline outline-2 outline-violet-600">your change</span>. Nothing changes until you apply.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               disabled={busy || matchesProposal}
