@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useWhoAmI } from "@/lib/whoami";
 import { addDays, formatDayShort, formatShort } from "@/lib/date";
@@ -31,6 +32,13 @@ type ZoneHit = { id: string; date: string; half: Half; spot: BoardSpot };
 const NO_SCRIBE_STRIPES: CSSProperties = {
   backgroundImage: "repeating-linear-gradient(135deg, rgba(245, 158, 11, 0.32) 0 6px, rgba(255, 255, 255, 0.85) 6px 12px)",
 };
+
+const ROW_TINT: Record<Half, string> = { AM: "bg-amber-100/50", PM: "bg-indigo-100/60" };
+const HALF_BADGE: Record<Half, string> = { AM: "bg-amber-200 text-amber-900", PM: "bg-indigo-200 text-indigo-900" };
+// Outlines on anyone not where the live schedule has them: the planner's
+// suggestion, or a move the manager made herself.
+const PLAN_OUTLINE = "outline-amber-500";
+const MINE_OUTLINE = "outline-violet-600";
 
 const chipKey = (date: string, half: Half, staffId: string) => `${date}|${half}|${staffId}`;
 
@@ -88,6 +96,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
   const [message, setMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<ChangeNotice | null>(null);
   const [dragging, setDragging] = useState<Dragging | null>(null);
+  // Where the tapped pill sits, for the card under it saying where they are
+  // on the live schedule, where they'd go, and why.
+  const [pickedRect, setPickedRect] = useState<DOMRect | null>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
   const suppressClick = useRef(false);
   // Chip -> where it was on screen before the last move; animated from on
@@ -292,6 +303,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     half,
     spot,
     className = "",
+    tint = "",
     style,
     children,
   }: {
@@ -300,6 +312,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     half: Half;
     spot: BoardSpot;
     className?: string;
+    // The row's morning/afternoon background, replaced by the hover color
+    // while something's dragged over it.
+    tint?: string;
     style?: CSSProperties;
     children: ReactNode;
   }) {
@@ -311,7 +326,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
         data-zone-date={date}
         data-zone-half={half}
         data-zone-spot={JSON.stringify(spot)}
-        className={`${className} transition-colors ${over === id ? "accent-bg-soft" : ""} ${picked && editable ? "cursor-pointer" : ""}`}
+        className={`${className} transition-colors ${over === id ? "accent-bg-soft" : tint} ${picked && editable ? "cursor-pointer" : ""}`}
         style={style}
         onClick={
           picked && editable
@@ -333,7 +348,8 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     const spot = grid[rowKey(date, half)][person.id];
     const was = h.current[person.id];
     const changed = !sameSpot(spot, was);
-    const fromPlan = changed && sameSpot(spot, h.proposed[person.id]) ? h.reasons[person.id] : undefined;
+    const isPlanned = changed && sameSpot(spot, h.proposed[person.id]);
+    const fromPlan = isPlanned ? h.reasons[person.id] : undefined;
     const editable = !day.locked;
     const isPicked = picked?.staffId === person.id && picked.date === date && picked.half === half;
     const isDragged = dragging?.who.staffId === person.id && dragging.who.date === date && dragging.who.half === half;
@@ -356,19 +372,78 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
                   return;
                 }
                 setPicked(isPicked ? null : { date, half, staffId: person.id });
+                setPickedRect(isPicked ? null : e.currentTarget.getBoundingClientRect());
               }
             : undefined
         }
         title={title}
         className={`inline-flex max-w-full select-none items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold text-slate-700 ${
           editable ? "cursor-grab touch-none active:cursor-grabbing" : ""
-        } ${changed ? "outline outline-2 outline-offset-1 outline-amber-500" : ""} ${isPicked ? "ring-2 ring-slate-700 ring-offset-1" : ""} ${
+        } ${changed ? `outline outline-2 outline-offset-1 ${isPlanned ? PLAN_OUTLINE : MINE_OUTLINE}` : ""} ${isPicked ? "ring-2 ring-slate-700 ring-offset-1" : ""} ${
           isDragged ? "opacity-25" : ""
         }`}
         style={{ background: person.color }}
       >
         <span className="truncate">{person.name}</span>
       </span>
+    );
+  }
+
+  // The card under a tapped pill.
+  function pickedCard() {
+    if (!picked || !pickedRect) return null;
+    const person = people.get(picked.staffId);
+    const h = board.days.find((d) => d.date === picked.date)?.halves?.[picked.half];
+    if (!person || !h) return null;
+    const spot = grid[rowKey(picked.date, picked.half)][person.id];
+    const live = h.current[person.id];
+    const planned = h.proposed[person.id];
+    const changed = !sameSpot(spot, live);
+    const isPlanned = changed && sameSpot(spot, planned);
+    const plannedElsewhere = !sameSpot(planned, live) && !sameSpot(planned, spot);
+    const left = Math.max(8, Math.min(pickedRect.left + window.scrollX, window.scrollX + window.innerWidth - 300));
+    return createPortal(
+      <div
+        className="absolute z-40 w-72 rounded-xl border border-slate-300 bg-white p-2 text-xs shadow-xl"
+        style={{ left, top: pickedRect.bottom + window.scrollY + 6 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="font-extrabold">
+          {person.name}
+          <span className="font-bold opacity-50">
+            {" "}
+            · {formatDayShort(picked.date)} {picked.half === "AM" ? "morning" : "afternoon"}
+          </span>
+        </div>
+        <div className="mt-1">
+          <span className="opacity-50">Live schedule: </span>
+          <span className="font-bold">{describeSpot(live, providerName)}</span>
+        </div>
+        {changed ? (
+          <div>
+            <span className="opacity-50">Here: </span>
+            <span className="font-bold">{describeSpot(spot, providerName)}</span>{" "}
+            <span className={`font-extrabold ${isPlanned ? "text-amber-600" : "text-violet-700"}`}>· {isPlanned ? "planner's suggestion" : "your change"}</span>
+          </div>
+        ) : (
+          <div className="font-bold opacity-50">No change from the live schedule.</div>
+        )}
+        {isPlanned && h.reasons[person.id] && (
+          <div className="mt-1 rounded-lg bg-amber-50 px-1.5 py-1">
+            <span className="font-extrabold text-amber-700">Why: </span>
+            {h.reasons[person.id]}
+          </div>
+        )}
+        {plannedElsewhere && (
+          <div className="mt-1 rounded-lg bg-amber-50 px-1.5 py-1">
+            <span className="font-extrabold text-amber-700">Planner suggested: </span>
+            {describeSpot(planned, providerName)}
+            {h.reasons[person.id] && <span className="opacity-70"> — {h.reasons[person.id]}</span>}
+          </div>
+        )}
+        <div className="mt-1 text-[11px] font-bold opacity-40">Tap where they should go, or anywhere else to close.</div>
+      </div>,
+      document.body
     );
   }
 
@@ -379,7 +454,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
 
   // Every cell gets light right/bottom lines so the grid reads like a table;
   // the afternoon row's bottom line is darker, closing off the day.
-  const cellLines = (half: Half) => `border-b border-r border-r-slate-200 ${half === "PM" ? "border-b-slate-400/70" : "border-b-slate-200"}`;
+  // Mornings are tinted warm and afternoons cool, with a solid line between
+  // them and a heavy one closing off the day.
+  const cellLines = (half: Half) => `border-b border-r border-r-slate-200 ${half === "PM" ? "border-b-2 border-b-slate-500/80" : "border-b-slate-300"}`;
 
   // An office is three columns — doctors with their scribes, rooming, x-ray —
   // one person per line, so counting is just counting lines.
@@ -438,6 +515,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           half,
           spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
           className: `${cellLines(half)} border-l border-l-slate-300 px-1 py-0.5`,
+          tint: ROW_TINT[half],
           children: (
             <div className="divide-y divide-slate-200/80">
               {h.providers[office].map((p) => {
@@ -473,6 +551,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           half,
           spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
           className: `${cellLines(half)} px-1 py-0.5`,
+          tint: ROW_TINT[half],
           children:
             rooming.length === 0 ? <span className="text-[10px] font-bold text-amber-600">nobody</span> : roomingBox(rooming),
         })}
@@ -482,6 +561,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           half,
           spot: { kind: "PLACED", office, role: "XRAY", providerId: null },
           className: `${cellLines(half)} px-1 py-0.5`,
+          tint: ROW_TINT[half],
           children: stack(xray, null),
         })}
       </Fragment>
@@ -494,7 +574,8 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
       date,
       half,
       spot: { kind },
-      className: `${cellLines(half)} flex flex-wrap content-start gap-0.5 p-1 ${kind === "OUT" ? "bg-red-50/50" : ""}`,
+      className: `${cellLines(half)} flex flex-wrap content-start gap-0.5 p-1`,
+      tint: ROW_TINT[half],
       children: chipsWhere(date, half, (s) => s.kind === kind).map((p) => chip(p, date, half)),
     });
   }
@@ -552,8 +633,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           <div className="min-w-0">
             <h1 className="text-base font-extrabold tracking-tight">Proposed schedule · {range}</h1>
             <p className="text-xs font-bold opacity-50">
-              Drag people between cells (or tap one, then tap where they go). <span className="text-amber-600">Outlined</span> = different from the live
-              schedule. Nothing changes until you apply.
+              Drag people between cells (or tap one to see why, then tap where they go). Outlined = not where the live schedule has them:{" "}
+              <span className="rounded-full px-1.5 text-amber-600 outline outline-2 outline-amber-500">planner&apos;s suggestion</span>{" "}
+              <span className="rounded-full px-1.5 text-violet-700 outline outline-2 outline-violet-600">your change</span>. Nothing changes until you apply.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -668,7 +750,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
             {board.days.map((day) => {
               const [weekday, date] = formatDayShort(day.date).split(", ");
               const label = (half: Half, closesDay = half === "PM") => (
-                <div className={`${cellLines(closesDay ? "PM" : "AM")} flex items-center justify-between gap-1 whitespace-nowrap px-1 leading-tight`}>
+                <div className={`${cellLines(closesDay ? "PM" : "AM")} ${day.halves ? ROW_TINT[half] : ""} flex items-center justify-between gap-1 whitespace-nowrap px-1 leading-tight`}>
                   <span className="text-xs font-extrabold">
                     {half === "AM" && (
                       <>
@@ -676,7 +758,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
                       </>
                     )}
                   </span>
-                  <span className="text-[11px] font-bold opacity-50">{day.halves ? HALF_SHORT[half] : ""}</span>
+                  {day.halves && <span className={`rounded px-1 text-[10px] font-extrabold ${HALF_BADGE[half]}`}>{HALF_SHORT[half]}</span>}
                 </div>
               );
               if (!day.halves) {
@@ -700,7 +782,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
         </div>
         {board.days.some((d) => d.locked && d.halves) && <p className="text-xs font-bold opacity-50">Dimmed days are already past and can&apos;t be changed here.</p>}
       </div>
-      {dragging && (
+      {dragging && createPortal(
         <div
           ref={ghostRef}
           className="pointer-events-none fixed left-0 top-0 z-50"
@@ -712,8 +794,10 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           >
             {dragging.person.name}
           </span>
-        </div>
+        </div>,
+        document.body
       )}
+      {pickedCard()}
     </div>
   );
 }
