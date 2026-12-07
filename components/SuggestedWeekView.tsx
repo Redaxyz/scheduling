@@ -598,7 +598,8 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
       half,
       spot: { kind },
       className: `${cellLines(half)} flex flex-wrap content-start gap-0.5 p-1`,
-      tint: ROW_TINT[half],
+      // One color down the whole column, not the morning/afternoon tints.
+      tint: kind === "OUT" ? "bg-red-100/80" : "bg-emerald-100/70",
       children: chipsWhere(date, half, (s) => s.kind === kind).map((p) => chip(p, date, half)),
     });
   }
@@ -789,7 +790,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
                 {OFFICE_LABELS[o]}
               </div>
             ))}
-            <div className="row-span-2 border-b border-r border-slate-300 bg-slate-200 px-2 py-1 text-xs font-extrabold">Unassigned</div>
+            <div className="row-span-2 border-b border-r border-slate-300 bg-emerald-200 px-2 py-1 text-xs font-extrabold text-emerald-950">Unassigned</div>
             {OFFICES.map((o) => (
               <Fragment key={o}>
                 {["Doctor · scribe", "Rooming", "X-ray"].map((t, i) => (
