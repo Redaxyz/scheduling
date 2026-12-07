@@ -34,6 +34,9 @@ const NO_SCRIBE_STRIPES: CSSProperties = {
 };
 
 const ROW_TINT: Record<Half, string> = { AM: "bg-amber-100/50", PM: "bg-indigo-100/60" };
+// X-ray sits in a deeper shade of the row's tint so it doesn't read as more
+// rooming.
+const XRAY_TINT: Record<Half, string> = { AM: "bg-amber-200/45", PM: "bg-indigo-200/55" };
 const HALF_BADGE: Record<Half, string> = { AM: "bg-amber-200 text-amber-900", PM: "bg-indigo-200 text-indigo-900" };
 // Outlines on anyone not where the live schedule has them: the planner's
 // suggestion, or a move the manager made herself.
@@ -577,8 +580,8 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           date,
           half,
           spot: { kind: "PLACED", office, role: "XRAY", providerId: null },
-          className: `${cellLines(half)} px-1 py-0.5`,
-          tint: ROW_TINT[half],
+          className: `${cellLines(half)} border-l border-l-slate-300 px-1 py-0.5`,
+          tint: XRAY_TINT[half],
           children: stack(xray, null),
         })}
       </Fragment>
@@ -789,7 +792,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
                 {["Doctor · scribe", "Rooming", "X-ray"].map((t, i) => (
                   <div
                     key={t}
-                    className={`border-b border-r border-b-slate-300 border-r-slate-200 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wide opacity-60 ${i === 0 ? "border-l border-l-slate-300" : ""}`}
+                    className={`border-b border-r border-b-slate-300 border-r-slate-200 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wide ${i === 0 ? "border-l border-l-slate-300" : ""} ${
+                      i === 2 ? "border-l border-l-slate-300 bg-slate-200/70 text-slate-600" : "opacity-60"
+                    }`}
                   >
                     {t}
                   </div>
