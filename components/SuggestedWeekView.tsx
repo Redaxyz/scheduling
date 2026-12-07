@@ -37,6 +37,9 @@ const ROW_TINT: Record<Half, string> = { AM: "bg-amber-100/50", PM: "bg-indigo-1
 // X-ray sits in a deeper shade of the row's tint so it doesn't read as more
 // rooming.
 const XRAY_TINT: Record<Half, string> = { AM: "bg-amber-200/45", PM: "bg-indigo-200/55" };
+// The line on an office's left edge: a heavy one between Bethesda and
+// Germantown.
+const officeEdge = (office: Office) => (office === "GERMANTOWN" ? "border-l-[3px] border-l-slate-600" : "border-l border-l-slate-300");
 const HALF_BADGE: Record<Half, string> = { AM: "bg-amber-200 text-amber-900", PM: "bg-indigo-200 text-indigo-900" };
 // Outlines on anyone not where the live schedule has them: the planner's
 // suggestion, or a move the manager made herself.
@@ -483,7 +486,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     const id = `${date}|${half}|${office}`;
     if (!h.open[office]) {
       return (
-        <div key={office} className={`${cellLines(half)} col-span-3 flex items-center border-l border-l-slate-300 bg-slate-100/60 px-2 text-[11px] font-bold opacity-50`}>
+        <div key={office} className={`${cellLines(half)} col-span-3 flex items-center ${officeEdge(office)} bg-slate-100/60 px-2 text-[11px] font-bold opacity-50`}>
           Closed
         </div>
       );
@@ -532,7 +535,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           date,
           half,
           spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
-          className: `${cellLines(half)} border-l border-l-slate-300 px-1 py-0.5`,
+          className: `${cellLines(half)} ${officeEdge(office)} px-1 py-0.5`,
           tint: ROW_TINT[half],
           children: (
             <div className="divide-y divide-slate-200/80">
@@ -780,7 +783,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
             {OFFICES.map((o) => (
               <div
                 key={o}
-                className="col-span-3 border-l border-r border-l-slate-300 border-r-slate-200 px-2 py-1 text-xs font-extrabold"
+                className={`col-span-3 border-r border-r-slate-200 px-2 py-1 text-xs font-extrabold ${officeEdge(o)}`}
                 style={{ background: OFFICE_COLOR[o], color: OFFICE_INK[o] }}
               >
                 {OFFICE_LABELS[o]}
@@ -792,7 +795,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
                 {["Doctor · scribe", "Rooming", "X-ray"].map((t, i) => (
                   <div
                     key={t}
-                    className={`border-b border-r border-b-slate-300 border-r-slate-200 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wide ${i === 0 ? "border-l border-l-slate-300" : ""} ${
+                    className={`border-b border-r border-b-slate-300 border-r-slate-200 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wide ${i === 0 ? officeEdge(o) : ""} ${
                       i === 2 ? "border-l border-l-slate-300 bg-slate-200/70 text-slate-600" : "opacity-60"
                     }`}
                   >
