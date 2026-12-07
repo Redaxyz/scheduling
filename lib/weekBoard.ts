@@ -71,9 +71,15 @@ function spotOf(day: DaySchedule, half: Half, staffId: string): BoardSpot {
   return day.absent[half].some((a) => a.id === staffId) ? { kind: "OUT" } : { kind: "FREE" };
 }
 
+// People never shown as Unassigned: Joanna manages the schedule rather than
+// working a spot on it. She still shows wherever she's actually placed or
+// out.
+const HIDDEN_WHEN_FREE = new Set(["Joanna"]);
+
 export async function buildWeekBoard(monday: string): Promise<WeekBoard> {
   const [{ plan, schedules }, staff] = await Promise.all([planWeek(monday), prisma.staff.findMany({ where: { active: true } })]);
   const inBoard = new Set<string>();
+  const hidden = staff.filter((s) => HIDDEN_WHEN_FREE.has(s.name)).map((s) => s.id);
 
   const days: BoardDay[] = plan.days.map((planDay, i) => {
     if (!planDay.halves) return { date: planDay.date, locked: planDay.skipped ?? "Closed", halves: null };
@@ -90,6 +96,12 @@ export async function buildWeekBoard(monday: string): Promise<WeekBoard> {
           proposed[cell.staffId] = s ? { kind: "PLACED", office: s.office, role: s.role, providerId: s.providerId } : { kind: "FREE" };
           const change = plan.changes.find((c) => c.key === planChangeKey(planDay.date, half, cell.staffId));
           if (change) reasons[cell.staffId] = change.reason;
+        }
+      }
+      for (const id of hidden) {
+        if (current[id]?.kind === "FREE" && proposed[id]?.kind === "FREE") {
+          delete current[id];
+          delete proposed[id];
         }
       }
       for (const id of Object.keys(current)) inBoard.add(id);
