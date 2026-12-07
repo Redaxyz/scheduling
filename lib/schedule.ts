@@ -72,6 +72,10 @@ export type DaySchedule = {
   // Out of office: staff absent for the WHOLE day (both halves), listed on
   // Home so a day's full-day absences are visible at a glance.
   ooo: { id: string; name: string }[];
+  // Out for that half (a half-day or whole-day absence; a coming-in/leaving
+  // time only when it takes out the whole half) — the per-half version of
+  // `ooo`, used by the proposed-schedule grid's Out column.
+  absent: Record<Half, { id: string; name: string }[]>;
 };
 
 export type FreeStaffMember = {
@@ -854,7 +858,15 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
     .map((s) => ({ id: s.id, name: s.name }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  return { date, weekday, halves, unassigned, reassignable, ooo };
+  const absent = {} as Record<Half, { id: string; name: string }[]>;
+  for (const half of HALVES) {
+    absent[half] = staff
+      .filter((s) => s.usesApp && !providerNames.has(s.name) && isStaffAbsent(s.id, half))
+      .map((s) => ({ id: s.id, name: s.name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  return { date, weekday, halves, unassigned, reassignable, ooo, absent };
 }
 
 // Which staff are free to self-place, per half. Anyone not absent, not

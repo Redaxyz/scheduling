@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { mondayOf } from "@/lib/date";
-import { buildWeekPlan } from "@/lib/suggestedWeek";
+import { buildWeekBoard } from "@/lib/weekBoard";
 import SuggestedWeekView from "@/components/SuggestedWeekView";
 
 // Built from live provider/staff absences on every load — see the note on
@@ -18,5 +18,5 @@ export default async function SuggestedWeekPage({ params }: { params: Promise<{ 
     redirect(`/suggested-week/${monday}`);
   }
 
-  return <SuggestedWeekView plan={await buildWeekPlan(monday)} />;
+  return <SuggestedWeekView board={await buildWeekBoard(monday)} />;
 }

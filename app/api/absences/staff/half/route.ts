@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { setStaffHalfOut } from "@/lib/staffAbsence";
 
 // Click-to-toggle for ONE half of a day on the staff calendar — sets that
 // half out or back in without touching the other half or any running-late
@@ -15,20 +16,6 @@ export async function POST(req: NextRequest) {
   const staff = await prisma.staff.findUnique({ where: { id: staffId } });
   if (!staff || !staff.active) return NextResponse.json({ error: "Unknown staff member" }, { status: 400 });
 
-  const other = half === "AM" ? "PM" : "AM";
-  const rows = await prisma.staffAbsence.findMany({ where: { staffId, date, half: { in: ["ALL", half] } } });
-  const allRow = rows.find((r) => r.half === "ALL");
-  const halfRow = rows.find((r) => r.half === half);
-
-  if (out) {
-    if (!allRow && !halfRow) await prisma.staffAbsence.create({ data: { staffId, date, half } });
-  } else {
-    if (allRow) {
-      const otherRow = await prisma.staffAbsence.findFirst({ where: { staffId, date, half: other } });
-      if (otherRow) await prisma.staffAbsence.delete({ where: { id: allRow.id } });
-      else await prisma.staffAbsence.update({ where: { id: allRow.id }, data: { half: other } });
-    }
-    if (halfRow) await prisma.staffAbsence.delete({ where: { id: halfRow.id } });
-  }
+  await setStaffHalfOut(staffId, date, half, out);
   return NextResponse.json({ ok: true });
 }
