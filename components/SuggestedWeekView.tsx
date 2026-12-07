@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition, type DragEvent, type ReactNode } from "react";
 import { useWhoAmI } from "@/lib/whoami";
 import { addDays, formatDayShort, formatShort } from "@/lib/date";
 import { HALVES, OFFICES, OFFICE_LABELS, type Half, type Office } from "@/lib/types";
@@ -261,70 +261,88 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     return board.people.filter((p) => p.id in row && test(row[p.id]));
   };
 
-  function officeCell(date: string, half: Half, office: Office) {
+  // Every cell gets light right/bottom lines so the grid reads like a table;
+  // the afternoon row's bottom line is darker, closing off the day.
+  const cellLines = (half: Half) => `border-b border-r border-r-slate-200 ${half === "PM" ? "border-b-slate-400/70" : "border-b-slate-200"}`;
+
+  // An office is three columns — doctors with their scribes, rooming, x-ray —
+  // one person per line, so counting is just counting lines.
+  function officeCells(date: string, half: Half, office: Office) {
     const h = board.days.find((d) => d.date === date)!.halves![half];
     const id = `${date}|${half}|${office}`;
     if (!h.open[office]) {
-      return <div className="flex h-full items-center rounded-lg bg-slate-100/70 px-2 py-1 text-[11px] font-bold opacity-50">Closed</div>;
+      return (
+        <div key={office} className={`${cellLines(half)} col-span-3 flex items-center border-l border-l-slate-300 bg-slate-100/60 px-2 text-[11px] font-bold opacity-50`}>
+          Closed
+        </div>
+      );
     }
     const row = grid[rowKey(date, half)];
     const placedHere = (role: string, providerId: string | null = null) => (s: BoardSpot) =>
       s.kind === "PLACED" && s.office === office && s.role === role && (role !== "SCRIBE" || s.providerId === providerId);
     const rooming = chipsWhere(date, half, placedHere("ROOMING"));
     const xray = chipsWhere(date, half, placedHere("XRAY"));
-    const doctors = h.providers[office].length;
-    return zone({
-      id,
-      date,
-      half,
-      spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
-      className: "h-full rounded-lg border border-slate-200 p-1",
-      children: (
-        <>
-          <div className="flex flex-wrap gap-x-2 gap-y-0.5">
-            {h.providers[office].map((p) => {
-              const scribe = board.people.find((s) => s.id in row && placedHere("SCRIBE", p.id)(row[s.id]));
-              return zone({
-                id: `${id}|${p.id}`,
-                date,
-                half,
-                spot: { kind: "PLACED", office, role: "SCRIBE", providerId: p.id },
-                className: "inline-flex min-w-0 items-center gap-1 rounded-md",
-                children: (
-                  <>
-                    <span className="shrink-0 text-[11px] font-extrabold">{p.name.replace(/^Dr\. /, "")}</span>
-                    {scribe
-                      ? chip(scribe, date, half)
-                      : p.name.startsWith("Dr.") && (
-                          <span className="rounded-full border border-dashed border-amber-500 px-1.5 text-[10px] font-bold text-amber-600">no scribe</span>
-                        )}
-                  </>
-                ),
-              });
-            })}
+    const stack = (list: BoardPerson[], empty: ReactNode) => (
+      <div className="divide-y divide-slate-200/80">
+        {list.map((p) => (
+          <div key={p.id} className="flex min-h-[23px] items-center">
+            {chip(p, date, half)}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-0.5 gap-y-0.5">
-            <span className="mr-0.5 text-[10px] font-bold uppercase tracking-wide opacity-40">Rooming {rooming.length}</span>
-            {rooming.map((p) => chip(p, date, half))}
-            {rooming.length === 0 && doctors > 0 && <span className="text-[10px] font-bold text-amber-600">nobody</span>}
-            {zone({
-              id: `${id}|xray`,
-              date,
-              half,
-              spot: { kind: "PLACED", office, role: "XRAY", providerId: null },
-              className: "ml-2 inline-flex flex-wrap items-center gap-0.5 rounded-md",
-              children: (
-                <>
-                  <span className="mr-0.5 text-[10px] font-bold uppercase tracking-wide opacity-40">X-ray</span>
-                  {xray.map((p) => chip(p, date, half))}
-                  {xray.length === 0 && <span className="text-[10px] font-bold opacity-30">—</span>}
-                </>
-              ),
-            })}
-          </div>
-        </>
-      ),
-    });
+        ))}
+        {list.length === 0 && empty}
+      </div>
+    );
+    return (
+      <Fragment key={office}>
+        {zone({
+          id: `${id}|docs`,
+          date,
+          half,
+          spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
+          className: `${cellLines(half)} border-l border-l-slate-300 px-1 py-0.5`,
+          children: (
+            <div className="divide-y divide-slate-200/80">
+              {h.providers[office].map((p) => {
+                const scribe = board.people.find((s) => s.id in row && placedHere("SCRIBE", p.id)(row[s.id]));
+                return zone({
+                  id: `${id}|${p.id}`,
+                  date,
+                  half,
+                  spot: { kind: "PLACED", office, role: "SCRIBE", providerId: p.id },
+                  className: "flex min-h-[23px] min-w-0 items-center justify-between gap-1",
+                  children: (
+                    <>
+                      <span className="truncate text-[11px] font-extrabold">{p.name.replace(/^Dr\. /, "")}</span>
+                      {scribe
+                        ? chip(scribe, date, half)
+                        : p.name.startsWith("Dr.") && (
+                            <span className="shrink-0 rounded-full border border-dashed border-amber-500 px-1.5 text-[10px] font-bold text-amber-600">no scribe</span>
+                          )}
+                    </>
+                  ),
+                });
+              })}
+            </div>
+          ),
+        })}
+        {zone({
+          id: `${id}|rooming`,
+          date,
+          half,
+          spot: { kind: "PLACED", office, role: "ROOMING", providerId: null },
+          className: `${cellLines(half)} px-1 py-0.5`,
+          children: stack(rooming, <span className="text-[10px] font-bold text-amber-600">nobody</span>),
+        })}
+        {zone({
+          id: `${id}|xray`,
+          date,
+          half,
+          spot: { kind: "PLACED", office, role: "XRAY", providerId: null },
+          className: `${cellLines(half)} px-1 py-0.5`,
+          children: stack(xray, null),
+        })}
+      </Fragment>
+    );
   }
 
   function listCell(date: string, half: Half, kind: "OUT" | "FREE") {
@@ -333,7 +351,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
       date,
       half,
       spot: { kind },
-      className: `flex h-full flex-wrap content-start gap-0.5 rounded-lg border p-1 ${kind === "OUT" ? "border-red-200 bg-red-50/40" : "border-slate-200"}`,
+      className: `${cellLines(half)} flex flex-wrap content-start gap-0.5 p-1 ${kind === "OUT" ? "bg-red-50/50" : ""}`,
       children: chipsWhere(date, half, (s) => s.kind === kind).map((p) => chip(p, date, half)),
     });
   }
@@ -475,52 +493,61 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
         </div>
 
         <div className="overflow-x-auto pb-2">
-          <div className="grid min-w-[900px] grid-cols-[4.75rem_minmax(0,0.9fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,1.1fr)] gap-1">
-            <div />
-            <div className="rounded-lg bg-red-600 px-2 py-1 text-xs font-extrabold text-white">Out</div>
+          {/* Out shrinks to whoever's in it (just its header when nobody's out). */}
+          <div className="grid min-w-[1000px] grid-cols-[4.75rem_fit-content(12rem)_minmax(10.5rem,2fr)_minmax(5rem,1fr)_minmax(4rem,0.7fr)_minmax(10.5rem,2fr)_minmax(5rem,1fr)_minmax(4rem,0.7fr)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
+            <div className="row-span-2 border-b border-r border-slate-300" />
+            <div className="row-span-2 border-b border-r border-slate-300 bg-red-600 px-2 py-1 text-xs font-extrabold text-white">Out</div>
             {OFFICES.map((o) => (
-              <div key={o} className="rounded-lg border border-slate-300 px-2 py-1 text-xs font-extrabold" style={{ background: OFFICE_COLOR[o], color: OFFICE_INK[o] }}>
+              <div
+                key={o}
+                className="col-span-3 border-l border-r border-l-slate-300 border-r-slate-200 px-2 py-1 text-xs font-extrabold"
+                style={{ background: OFFICE_COLOR[o], color: OFFICE_INK[o] }}
+              >
                 {OFFICE_LABELS[o]}
               </div>
             ))}
-            <div className="rounded-lg bg-slate-200 px-2 py-1 text-xs font-extrabold">Unassigned</div>
+            <div className="row-span-2 border-b border-r border-slate-300 bg-slate-200 px-2 py-1 text-xs font-extrabold">Unassigned</div>
+            {OFFICES.map((o) => (
+              <Fragment key={o}>
+                {["Doctor · scribe", "Rooming", "X-ray"].map((t, i) => (
+                  <div
+                    key={t}
+                    className={`border-b border-r border-b-slate-300 border-r-slate-200 px-1 py-0.5 text-[10px] font-bold uppercase tracking-wide opacity-60 ${i === 0 ? "border-l border-l-slate-300" : ""}`}
+                  >
+                    {t}
+                  </div>
+                ))}
+              </Fragment>
+            ))}
 
             {board.days.map((day) => {
               const [weekday, date] = formatDayShort(day.date).split(", ");
-              const label = (half: Half | null) => (
-                <div className={`flex items-center justify-between gap-1 whitespace-nowrap px-1 leading-tight ${half !== "PM" ? "mt-1.5" : ""}`}>
+              const label = (half: Half, closesDay = half === "PM") => (
+                <div className={`${cellLines(closesDay ? "PM" : "AM")} flex items-center justify-between gap-1 whitespace-nowrap px-1 leading-tight`}>
                   <span className="text-xs font-extrabold">
-                    {half !== "PM" && (
+                    {half === "AM" && (
                       <>
                         {weekday} <span className="font-bold opacity-50">{date.replace(/^\w+ /, "")}</span>
                       </>
                     )}
                   </span>
-                  {half && <span className="text-[11px] font-bold opacity-50">{HALF_SHORT[half]}</span>}
+                  <span className="text-[11px] font-bold opacity-50">{day.halves ? HALF_SHORT[half] : ""}</span>
                 </div>
               );
               if (!day.halves) {
                 return (
                   <div key={day.date} className="contents">
-                    {label(null)}
-                    <div className="col-span-4 mt-1.5 rounded-lg bg-slate-100/70 px-2 py-2 text-xs font-bold opacity-60">{day.locked}</div>
+                    {label("AM", true)}
+                    <div className={`${cellLines("PM")} col-span-8 bg-slate-100/60 px-2 py-2 text-xs font-bold opacity-60`}>{day.locked}</div>
                   </div>
                 );
               }
               return HALVES.map((half) => (
                 <div key={`${day.date}|${half}`} className={`contents ${day.locked ? "[&>*]:opacity-50" : ""}`}>
                   {label(half)}
-                  <div className={half === "AM" ? "mt-1.5" : ""}>
-                    {listCell(day.date, half, "OUT")}
-                  </div>
-                  {OFFICES.map((o) => (
-                    <div key={o} className={half === "AM" ? "mt-1.5" : ""}>
-                      {officeCell(day.date, half, o)}
-                    </div>
-                  ))}
-                  <div className={half === "AM" ? "mt-1.5" : ""}>
-                    {listCell(day.date, half, "FREE")}
-                  </div>
+                  {listCell(day.date, half, "OUT")}
+                  {OFFICES.map((o) => officeCells(day.date, half, o))}
+                  {listCell(day.date, half, "FREE")}
                 </div>
               ));
             })}
