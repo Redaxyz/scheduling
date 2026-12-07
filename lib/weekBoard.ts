@@ -1,6 +1,6 @@
 import { prisma } from "./prisma";
 import { findStaffPosition, getDaySchedule, type DaySchedule } from "./schedule";
-import { planChangeKey, planWeek, type PlanMetrics, type ProviderChange } from "./suggestedWeek";
+import { officeCap, officeLoad, planChangeKey, planWeek, type PlanMetrics, type ProviderChange } from "./suggestedWeek";
 import { setStaffHalfOut } from "./staffAbsence";
 import { weekDates } from "./date";
 import { sameSpot, type BoardSpot } from "./boardSpot";
@@ -28,6 +28,10 @@ export type BoardHalf = {
   proposed: Record<string, BoardSpot>;
   // Why the planner moved someone, for the ones it did.
   reasons: Record<string, string>;
+  // Each office's share of the half's work and the most rooming it can use,
+  // for flagging an uneven half as people are moved (see roomingDeviation).
+  load: Record<Office, number>;
+  cap: Record<Office, number>;
 };
 
 export type BoardDay = {
@@ -95,7 +99,7 @@ export async function buildWeekBoard(monday: string): Promise<WeekBoard> {
         providers[o] = day.halves[half][o].providers.map((p) => ({ id: p.provider.id, name: p.provider.name }));
         open[o] = providers[o].length > 0;
       }
-      halves[half] = { open, providers, current, proposed, reasons };
+      halves[half] = { open, providers, current, proposed, reasons, load: officeLoad(day, half), cap: officeCap(day, half) };
     }
     return { date: planDay.date, locked: planDay.skipped, halves };
   });

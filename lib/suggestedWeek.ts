@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { findStaffPosition, getDaySchedule, type DaySchedule, type PositionRef } from "./schedule";
+import { roomingDeviation } from "./boardSpot";
 import { easternToday, weekDates, weekdayIndex } from "./date";
 import { isFederalHoliday } from "./holidays";
 import { getWorkingHolidays } from "./workingHolidays";
@@ -194,7 +195,7 @@ const officePatients = (day: DaySchedule, half: Half, office: Office) =>
 // Each office's share of the half's work: half by how many providers are
 // seeing patients there, half by how many patients they're expected to see.
 // A telehealth-only provider (0 expected patients) counts for neither.
-function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
+export function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
   const providers = {} as Record<Office, number>;
   const patients = {} as Record<Office, number>;
   for (const o of OFFICES) {
@@ -213,25 +214,12 @@ function officeLoad(day: DaySchedule, half: Half): Record<Office, number> {
 }
 
 // Most rooming staff an office can use this half (see ROOMING_PER_PROVIDER).
-function officeCap(day: DaySchedule, half: Half): Record<Office, number> {
+export function officeCap(day: DaySchedule, half: Half): Record<Office, number> {
   const cap = {} as Record<Office, number>;
   for (const o of OFFICES) {
     cap[o] = ROOMING_PER_PROVIDER * day.halves[half][o].providers.filter((p) => expectedPatientsPerHalf(p.provider.name, day.weekday) > 0).length;
   }
   return cap;
-}
-
-// How far each open office's useful rooming (capped — see officeCap) is
-// from its share of the half's useful rooming, in people. Empty when fewer
-// than two offices are open — with one office there's nothing to balance.
-function roomingDeviation(roomers: Record<Office, number>, load: Record<Office, number>, open: Record<Office, boolean>, cap: Record<Office, number>) {
-  if (!OFFICES.every((o) => open[o])) return null;
-  const useful = {} as Record<Office, number>;
-  for (const o of OFFICES) useful[o] = Math.min(roomers[o], cap[o]);
-  const total = useful.BETHESDA + useful.GERMANTOWN;
-  const dev = {} as Record<Office, number>;
-  for (const o of OFFICES) dev[o] = useful[o] - total * load[o];
-  return dev;
 }
 
 function balanceCost(

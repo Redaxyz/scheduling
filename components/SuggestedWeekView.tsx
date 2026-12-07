@@ -7,9 +7,8 @@ import { useWhoAmI } from "@/lib/whoami";
 import { addDays, formatDayShort, formatShort } from "@/lib/date";
 import { HALVES, OFFICES, OFFICE_LABELS, type Half, type Office } from "@/lib/types";
 import { OFFICE_COLOR, OFFICE_INK } from "@/lib/colors";
-import { sameSpot, type BoardSpot } from "@/lib/boardSpot";
+import { roomingDeviation, sameSpot, type BoardSpot } from "@/lib/boardSpot";
 import type { BoardPerson, WeekBoard } from "@/lib/weekBoard";
-import CalendarNavLinks from "./CalendarNavLinks";
 import { CHANGE_NOTICE_KEY, type ChangeNotice } from "./ProposedWeekButton";
 import MobileDateBar from "./MobileDateBar";
 
@@ -47,6 +46,8 @@ function pillLook(person: BoardPerson): { className: string; style: CSSPropertie
   if (person.staple === "GERMANTOWN") return { className: "text-white", style: { background: "#111111" } };
   return { className: "text-slate-700", style: { background: person.color } };
 }
+
+const NAV_BTN = "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 border-slate-300 text-sm font-extrabold leading-none hover:bg-slate-200/60";
 
 const chipKey = (date: string, half: Half, staffId: string) => `${date}|${half}|${staffId}`;
 
@@ -588,6 +589,34 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     });
   }
 
+  // A half whose rooming is a full person or more off each office's fair
+  // share — the planner's own "uneven half" — as the grid stands right now.
+  function imbalance(date: string, half: Half): string | null {
+    const h = board.days.find((d) => d.date === date)?.halves?.[half];
+    if (!h) return null;
+    const row = grid[rowKey(date, half)];
+    const roomers = { BETHESDA: 0, GERMANTOWN: 0 } as Record<Office, number>;
+    for (const spot of Object.values(row)) if (spot.kind === "PLACED" && spot.role === "ROOMING") roomers[spot.office]++;
+    const dev = roomingDeviation(roomers, h.load, h.open, h.cap);
+    if (!dev || Math.abs(dev.BETHESDA) < 1) return null;
+    const heavy: Office = dev.BETHESDA > 0 ? "BETHESDA" : "GERMANTOWN";
+    const light: Office = heavy === "BETHESDA" ? "GERMANTOWN" : "BETHESDA";
+    const side = (o: Office) => {
+      const docs = h.providers[o].length;
+      return `${OFFICE_LABELS[o]} has ${roomers[o]} rooming for ${docs} doctor${docs === 1 ? "" : "s"}`;
+    };
+    const off = Math.round(Math.abs(dev.BETHESDA));
+    return `Uneven ${formatDayShort(date)} ${half === "AM" ? "morning" : "afternoon"}: ${side(heavy)}, ${side(light)} — ${OFFICE_LABELS[heavy]} is about ${off} ${off === 1 ? "person" : "people"} over its share.`;
+  }
+
+  // Another week, or out of the planner. Moves of her own that weren't
+  // applied would be lost, so that asks first; the planner's untouched
+  // proposal is rebuilt on return anyway.
+  function leave(href: string) {
+    if (!matchesProposal && !window.confirm("Leave without applying your changes?")) return;
+    router.push(href);
+  }
+
   async function apply() {
     if (!current || moves.length === 0) return;
     setBusy(true);
@@ -639,7 +668,15 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
         />
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
           <div className="min-w-0">
-            <h1 className="text-base font-extrabold tracking-tight">Proposed schedule · {range}</h1>
+            <div className="flex items-center gap-1.5">
+              <button type="button" onClick={() => leave(`/suggested-week/${addDays(monday, -7)}`)} aria-label="Previous week" title="Previous week" className={NAV_BTN}>
+                ←
+              </button>
+              <h1 className="text-base font-extrabold tracking-tight">Proposed schedule · {range}</h1>
+              <button type="button" onClick={() => leave(`/suggested-week/${addDays(monday, 7)}`)} aria-label="Next week" title="Next week" className={NAV_BTN}>
+                →
+              </button>
+            </div>
             <p className="text-xs font-bold opacity-50">
               Drag people between cells (or tap one to see why, then tap where they go). Outlined = not where the live schedule has them:{" "}
               <span className="rounded-full px-1.5 text-amber-600 outline outline-2 outline-amber-500">planner&apos;s suggestion</span>{" "}
@@ -671,12 +708,9 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
             >
               {busy ? "Applying…" : moves.length === 0 ? "No changes" : `Apply ${moves.length} change${moves.length === 1 ? "" : "s"}`}
             </button>
-            <CalendarNavLinks
-              prevHref={`/suggested-week/${addDays(monday, -7)}`}
-              nextHref={`/suggested-week/${addDays(monday, 7)}`}
-              prevLabel="Previous week"
-              nextLabel="Next week"
-            />
+            <button type="button" onClick={() => leave("/")} aria-label="Close the proposed schedule" title="Close" className={`${NAV_BTN} ml-1 text-lg`}>
+              ×
+            </button>
           </div>
         </div>
         {message && <p className="text-xs font-bold accent-text">{message}</p>}
@@ -729,7 +763,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
 
         <div className="overflow-x-auto pb-2">
           {/* Out shrinks to whoever's in it (just its header when nobody's out). */}
-          <div className="grid min-w-[1100px] grid-cols-[4.75rem_fit-content(12rem)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
+          <div className="grid min-w-[1100px] grid-cols-[5.75rem_fit-content(12rem)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
             <div className="row-span-2 border-b border-r border-slate-300" />
             <div className="row-span-2 border-b border-r border-slate-300 bg-red-600 px-2 py-1 text-xs font-extrabold text-white">Out</div>
             {OFFICES.map((o) => (
@@ -758,8 +792,27 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
             {board.days.map((day) => {
               const [weekday, date] = formatDayShort(day.date).split(", ");
               const label = (half: Half, closesDay = half === "PM") => (
-                <div className={`${cellLines(closesDay ? "PM" : "AM")} ${day.halves ? ROW_TINT[half] : ""} flex items-center justify-between gap-1 whitespace-nowrap px-1 leading-tight`}>
-                  <span className="text-xs font-extrabold">
+                <div className={`${cellLines(closesDay ? "PM" : "AM")} ${day.halves ? ROW_TINT[half] : ""} flex items-center gap-1 whitespace-nowrap px-1 leading-tight`}>
+                  {(() => {
+                    const flag = day.halves && !day.locked ? imbalance(day.date, half) : null;
+                    return flag ? (
+                      <button
+                        type="button"
+                        title={flag}
+                        aria-label={flag}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMessage(flag);
+                        }}
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-600 text-[11px] font-black leading-none text-white"
+                      >
+                        !
+                      </button>
+                    ) : (
+                      <span className="w-4 shrink-0" />
+                    );
+                  })()}
+                  <span className="flex-1 text-xs font-extrabold">
                     {half === "AM" && (
                       <>
                         {weekday} <span className="font-bold opacity-50">{date.replace(/^\w+ /, "")}</span>
