@@ -771,7 +771,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
 
         <div className="overflow-x-auto pb-2">
           {/* Out shrinks to whoever's in it (just its header when nobody's out). */}
-          <div className="grid min-w-[1100px] grid-cols-[5.75rem_fit-content(12rem)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_minmax(4rem,0.7fr)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
+          <div className="grid min-w-[1100px] grid-cols-[5.75rem_fit-content(12rem)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_fit-content(5.5rem)_minmax(10.5rem,1.8fr)_minmax(9rem,1.5fr)_fit-content(5.5rem)_minmax(6rem,1.2fr)] border-l border-t border-slate-200">
             <div className="row-span-2 border-b border-r border-slate-300" />
             <div className="row-span-2 border-b border-r border-slate-300 bg-red-600 px-2 py-1 text-xs font-extrabold text-white">Out</div>
             {OFFICES.map((o) => (
