@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState, useTransition, type DragEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useWhoAmI } from "@/lib/whoami";
 import { addDays, formatDayShort, formatShort } from "@/lib/date";
 import { HALVES, OFFICES, OFFICE_LABELS, type Half, type Office } from "@/lib/types";
@@ -18,8 +18,40 @@ import MobileDateBar from "./MobileDateBar";
 // into place, on a touch screen) between cells, rows included, and
 // "Apply" writes every spot that differs from the live schedule (see
 // lib/weekBoard.ts).
+//
+// Dragging is done by hand with pointer events rather than the browser's
+// own drag-and-drop, so the pill itself lifts and follows the pointer (on
+// touch screens too), then glides into wherever it lands; anyone else the
+// move shifts (a scribe swapped out, a list closing up) glides too.
 
-const DRAG_MIME = "application/x-cfa-board";
+type Dragging = { who: Picked; person: BoardPerson; w: number; x: number; y: number };
+type ZoneHit = { id: string; date: string; half: Half; spot: BoardSpot };
+
+// A doctor with nobody scribing: the whole line striped amber and white.
+const NO_SCRIBE_STRIPES: CSSProperties = {
+  backgroundImage: "repeating-linear-gradient(135deg, rgba(245, 158, 11, 0.32) 0 6px, rgba(255, 255, 255, 0.85) 6px 12px)",
+};
+
+const chipKey = (date: string, half: Half, staffId: string) => `${date}|${half}|${staffId}`;
+
+function zoneAt(x: number, y: number): ZoneHit | null {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-zone]");
+  if (!el) return null;
+  const { zone, zoneDate, zoneHalf, zoneSpot } = el.dataset;
+  return { id: zone!, date: zoneDate!, half: zoneHalf as Half, spot: JSON.parse(zoneSpot!) as BoardSpot };
+}
+
+const chipEl = (key: string) => document.querySelector<HTMLElement>(`[data-chip="${CSS.escape(key)}"]`);
+
+// Where every chip in these rows is on screen right now, to animate from.
+function snapshotRows(rows: string[]) {
+  const m = new Map<string, DOMRect>();
+  document.querySelectorAll<HTMLElement>("[data-chip]").forEach((el) => {
+    const k = el.dataset.chip!;
+    if (rows.some((r) => k.startsWith(`${r}|`))) m.set(k, el.getBoundingClientRect());
+  });
+  return m;
+}
 
 type RowKey = string; // `${date}|${half}`
 type Grid = Record<RowKey, Record<string, BoardSpot>>;
@@ -55,6 +87,42 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<ChangeNotice | null>(null);
+  const [dragging, setDragging] = useState<Dragging | null>(null);
+  const ghostRef = useRef<HTMLDivElement>(null);
+  const suppressClick = useRef(false);
+  // Chip -> where it was on screen before the last move; animated from on
+  // the next layout. flipTick re-runs it when the grid itself didn't change
+  // (a drop that went nowhere, sliding the pill back home).
+  const flipFrom = useRef<Map<string, DOMRect> | null>(null);
+  const [flipTick, setFlipTick] = useState(0);
+  // The latest place(), for a drag's pointerup listener set up renders ago.
+  const placeRef = useRef<(who: Picked, date: string, half: Half, spot: BoardSpot, fromRect?: DOMRect) => void>(() => {});
+
+  useLayoutEffect(() => {
+    const before = flipFrom.current;
+    if (!before) return;
+    flipFrom.current = null;
+    for (const [key, rect] of before) {
+      const el = chipEl(key);
+      if (!el) continue;
+      const now = el.getBoundingClientRect();
+      const dx = rect.left - now.left;
+      const dy = rect.top - now.top;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+      el.style.position = "relative";
+      el.style.zIndex = "30";
+      const anim = el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "translate(0, 0)" }], {
+        duration: Math.min(450, 220 + Math.hypot(dx, dy) / 4),
+        easing: "cubic-bezier(.2,.85,.25,1)",
+      });
+      const reset = () => {
+        el.style.position = "";
+        el.style.zIndex = "";
+      };
+      anim.onfinish = reset;
+      anim.oncancel = reset;
+    }
+  }, [grid, flipTick]);
 
   // A fresh board (after applying, or another week) starts over from its
   // own proposal.
@@ -126,79 +194,124 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
 
   const isLocked = (date: string) => Boolean(board.days.find((d) => d.date === date)?.locked);
 
+  // Slides a pill that didn't land anywhere back to where it was.
+  function returnHome(who: Picked, fromRect: DOMRect | undefined) {
+    if (!fromRect) return;
+    flipFrom.current = new Map([[chipKey(who.date, who.half, who.staffId), fromRect]]);
+    setFlipTick((t) => t + 1);
+  }
+
   // Moves `staffId`'s spot in the target row. A doctor has one scribe, so
-  // whoever already scribes there trades places with them.
-  function place(who: Picked, date: string, half: Half, spot: BoardSpot) {
+  // whoever already scribes there trades places with them. `fromRect` is
+  // where the dragged pill was let go; a tap-to-move starts from the pill's
+  // own spot.
+  function place(who: Picked, date: string, half: Half, spot: BoardSpot, fromRect?: DOMRect) {
     setPicked(null);
-    if (isLocked(date)) return;
     const key = rowKey(date, half);
     const row = grid[key];
     const person = people.get(who.staffId);
-    if (!row || !person) return;
+    const fail = (text: string | null) => {
+      if (text) setMessage(text);
+      returnHome(who, fromRect);
+    };
+    if (isLocked(date) || !row || !person) return fail(null);
     const when = `${formatDayShort(date)} ${half === "AM" ? "morning" : "afternoon"}`;
-    if (!(who.staffId in row)) {
-      setMessage(`${person.name} isn't on the schedule ${when}.`);
-      return;
-    }
+    if (!(who.staffId in row)) return fail(`${person.name} isn't on the schedule ${when}.`);
     let to = spot;
     if (to.kind === "PLACED" && to.role === "ROOMING" && person.isXray) to = { ...to, role: "XRAY" };
-    if (to.kind === "PLACED" && to.role === "SCRIBE" && !person.canScribe) {
-      setMessage(`${person.name} doesn't scribe.`);
-      return;
-    }
+    if (to.kind === "PLACED" && to.role === "SCRIBE" && !person.canScribe) return fail(`${person.name} doesn't scribe.`);
     const prev = row[who.staffId];
-    if (sameSpot(prev, to)) return;
+    if (sameSpot(prev, to) && who.date === date && who.half === half) return fail(null);
     const next = { ...row, [who.staffId]: to };
     if (to.kind === "PLACED" && to.role === "SCRIBE") {
       const occupant = Object.keys(row).find((id) => id !== who.staffId && sameSpot(row[id], to));
       if (occupant) next[occupant] = prev.kind === "OUT" ? { kind: "FREE" } : prev;
     }
+    const snap = snapshotRows([key]);
+    const start = fromRect ?? chipEl(chipKey(who.date, who.half, who.staffId))?.getBoundingClientRect();
+    if (start) snap.set(chipKey(date, half, who.staffId), start);
+    flipFrom.current = snap;
     setMessage(null);
     setGrid({ ...grid, [key]: next });
   }
+  placeRef.current = place;
 
-  function readDrag(e: DragEvent): Picked | null {
-    try {
-      const raw = e.dataTransfer.getData(DRAG_MIME);
-      return raw ? (JSON.parse(raw) as Picked) : null;
-    } catch {
-      return null;
-    }
+  // Press on a pill and move a few pixels: it lifts out and follows the
+  // pointer; let go over a cell (or a doctor's line, or x-ray) to drop it.
+  // Barely moving counts as a tap instead (see the chip's onClick).
+  function startDrag(e: ReactPointerEvent<HTMLElement>, who: Picked, person: BoardPerson) {
+    if (e.button !== 0) return;
+    suppressClick.current = false;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const offX = startX - rect.left;
+    const offY = startY - rect.top;
+    let active = false;
+    let overId: string | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+        active = true;
+        setPicked(null);
+        setDragging({ who, person, w: rect.width, x: ev.clientX - offX, y: ev.clientY - offY });
+      }
+      ev.preventDefault();
+      if (ghostRef.current) ghostRef.current.style.transform = `translate(${ev.clientX - offX}px, ${ev.clientY - offY}px)`;
+      const hit = zoneAt(ev.clientX, ev.clientY);
+      const id = hit && !isLocked(hit.date) ? hit.id : null;
+      if (id !== overId) {
+        overId = id;
+        setOver(id);
+      }
+    };
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (!active) return;
+      suppressClick.current = true;
+      const ghostRect = ghostRef.current?.firstElementChild?.getBoundingClientRect();
+      setOver(null);
+      setDragging(null);
+      const hit = ev.type === "pointerup" ? zoneAt(ev.clientX, ev.clientY) : null;
+      if (hit) placeRef.current(who, hit.date, hit.half, hit.spot, ghostRect);
+      else returnHome(who, ghostRect);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   }
 
   // A drop target: a whole cell, a doctor's scribe line or the x-ray line.
-  // Inner targets stop the event so the cell around them doesn't take it.
-  function zone({ id, date, half, spot, className = "", children }: { id: string; date: string; half: Half; spot: BoardSpot; className?: string; children: ReactNode }) {
+  // The innermost one under the pointer wins.
+  function zone({
+    id,
+    date,
+    half,
+    spot,
+    className = "",
+    style,
+    children,
+  }: {
+    id: string;
+    date: string;
+    half: Half;
+    spot: BoardSpot;
+    className?: string;
+    style?: CSSProperties;
+    children: ReactNode;
+  }) {
     const editable = !isLocked(date);
     return (
       <div
         key={id}
-        className={`${className} ${over === id ? "accent-bg-soft" : ""} ${picked && editable ? "cursor-pointer" : ""}`}
-        onDragOver={
-          editable
-            ? (e) => {
-                if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
-                e.preventDefault();
-                e.stopPropagation();
-                e.dataTransfer.dropEffect = "move";
-                if (over !== id) setOver(id);
-              }
-            : undefined
-        }
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver((o) => (o === id ? null : o));
-        }}
-        onDrop={
-          editable
-            ? (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setOver(null);
-                const who = readDrag(e);
-                if (who) place(who, date, half, spot);
-              }
-            : undefined
-        }
+        data-zone={id}
+        data-zone-date={date}
+        data-zone-half={half}
+        data-zone-spot={JSON.stringify(spot)}
+        className={`${className} transition-colors ${over === id ? "accent-bg-soft" : ""} ${picked && editable ? "cursor-pointer" : ""}`}
+        style={style}
         onClick={
           picked && editable
             ? (e) => {
@@ -222,21 +335,21 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     const fromPlan = changed && sameSpot(spot, h.proposed[person.id]) ? h.reasons[person.id] : undefined;
     const editable = !day.locked;
     const isPicked = picked?.staffId === person.id && picked.date === date && picked.half === half;
+    const isDragged = dragging?.who.staffId === person.id && dragging.who.date === date && dragging.who.half === half;
     const title = [person.name, changed && `Was ${describeSpot(was, providerName)}`, fromPlan].filter(Boolean).join(" — ");
     return (
       <span
         key={person.id}
-        draggable={editable}
-        onDragStart={(e) => {
-          e.stopPropagation();
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData(DRAG_MIME, JSON.stringify({ date, half, staffId: person.id } satisfies Picked));
-        }}
-        onDragEnd={() => setOver(null)}
+        data-chip={chipKey(date, half, person.id)}
+        onPointerDown={editable ? (e) => startDrag(e, { date, half, staffId: person.id }, person) : undefined}
         onClick={
           editable
             ? (e) => {
                 e.stopPropagation();
+                if (suppressClick.current) {
+                  suppressClick.current = false;
+                  return;
+                }
                 if (picked && !isPicked && spot.kind === "PLACED" && spot.role === "SCRIBE") {
                   place(picked, date, half, spot);
                   return;
@@ -247,8 +360,10 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
         }
         title={title}
         className={`inline-flex max-w-full select-none items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold text-slate-700 ${
-          editable ? "cursor-grab active:cursor-grabbing" : ""
-        } ${changed ? "outline outline-2 outline-offset-1 outline-amber-500" : ""} ${isPicked ? "ring-2 ring-slate-700 ring-offset-1" : ""}`}
+          editable ? "cursor-grab touch-none active:cursor-grabbing" : ""
+        } ${changed ? "outline outline-2 outline-offset-1 outline-amber-500" : ""} ${isPicked ? "ring-2 ring-slate-700 ring-offset-1" : ""} ${
+          isDragged ? "opacity-25" : ""
+        }`}
         style={{ background: person.color }}
       >
         <span className="truncate">{person.name}</span>
@@ -304,19 +419,23 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
             <div className="divide-y divide-slate-200/80">
               {h.providers[office].map((p) => {
                 const scribe = board.people.find((s) => s.id in row && placedHere("SCRIBE", p.id)(row[s.id]));
+                const needsScribe = !scribe && p.name.startsWith("Dr.");
                 return zone({
                   id: `${id}|${p.id}`,
                   date,
                   half,
                   spot: { kind: "PLACED", office, role: "SCRIBE", providerId: p.id },
-                  className: "flex min-h-[23px] min-w-0 items-center justify-between gap-1",
+                  className: `flex min-h-[23px] min-w-0 items-center justify-between gap-1 ${needsScribe ? "-mx-1 px-1" : ""}`,
+                  style: needsScribe ? NO_SCRIBE_STRIPES : undefined,
                   children: (
                     <>
                       <span className="truncate text-[11px] font-extrabold">{p.name.replace(/^Dr\. /, "")}</span>
                       {scribe
                         ? chip(scribe, date, half)
-                        : p.name.startsWith("Dr.") && (
-                            <span className="shrink-0 rounded-full border border-dashed border-amber-500 px-1.5 text-[10px] font-bold text-amber-600">no scribe</span>
+                        : needsScribe && (
+                            <span className="shrink-0 rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-sm">
+                              No scribe
+                            </span>
                           )}
                     </>
                   ),
@@ -555,6 +674,20 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
         </div>
         {board.days.some((d) => d.locked && d.halves) && <p className="text-xs font-bold opacity-50">Dimmed days are already past and can&apos;t be changed here.</p>}
       </div>
+      {dragging && (
+        <div
+          ref={ghostRef}
+          className="pointer-events-none fixed left-0 top-0 z-50"
+          style={{ width: dragging.w, transform: `translate(${dragging.x}px, ${dragging.y}px)` }}
+        >
+          <span
+            className="flex w-full -rotate-3 scale-110 items-center truncate rounded-full px-2 py-0.5 text-[11px] font-bold text-slate-700 shadow-xl ring-1 ring-black/10"
+            style={{ background: dragging.person.color }}
+          >
+            {dragging.person.name}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
