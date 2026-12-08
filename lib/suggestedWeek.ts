@@ -67,7 +67,8 @@ import {
 
 // Priorities, in order (as set by the managers):
 //  1. Balance: each office's rooming in line with its providers and workload.
-//  2. Staples (OFFICE_STAPLES) stay at their office unless absolutely necessary.
+//  2. Staples (OFFICE_STAPLES) stay at their office unless absolutely necessary,
+//     and a scribe scribing one half rooms at that same office the other half.
 //  3. As few mid-day drives as possible (scribes following doctors exempt).
 //  4. People at their closer office when the schedule allows; and when
 //     someone does drive mid-day, the afternoon at the closer office.
@@ -76,7 +77,8 @@ import {
 // half a person short (no shuffling over rounding), 40 at a full person.
 // A free scribe's mid-day drive plus far-office day (~17) is worth it from
 // about 0.7 of a person short. A staple only moves (100+) when an office is
-// nearly two people short and no free scribe can go.
+// nearly two people short and no free scribe can go; the same goes for a
+// scribe rooming the other half away from where they scribe (100+).
 const W_BALANCE = 20; // per (staff over/under the office's fair share)², per office, per half
 const W_WEEK_BALANCE = 1; // the same, on the week's running total so far
 // Two rooming staff per provider seeing patients is plenty ("4 staff for 2
@@ -95,6 +97,9 @@ const FAR_DAY_FAIRNESS = 0.5; // each earlier far day that week makes the next o
 const W_FAR_AFTERNOON = 2; // on a drive day, ending the day at the far office instead of starting there
 const W_MOVE = 0.5; // a half moved from where the normal schedule already has them (tie-breaker)
 const W_STAPLE_AWAY = 100; // a half an office staple spends away from their office
+// Someone scribing one half (for their own doctor, or filling in) spends the
+// rest of the day rooming at that same office, not at the other one.
+const W_SCRIBE_DAY_SPLIT = 100;
 
 export type Placement = { office: Office; role: Role; providerId: string | null; providerName: string | null };
 
@@ -383,6 +388,8 @@ function planDay(
           if (c.flex && (!cur || cur.office !== c.office || cur.role !== "ROOMING")) cost += W_MOVE;
           if (c.flex && c.office && p.staple && c.office !== p.staple) cost += W_STAPLE_AWAY;
         }
+        const scribing = am.role === "SCRIBE" ? { at: am.office, other: pm } : pm.role === "SCRIBE" ? { at: pm.office, other: am } : null;
+        if (scribing && scribing.other.flex && scribing.other.office && scribing.other.office !== scribing.at) cost += W_SCRIBE_DAY_SPLIT;
         out.push({ office: { AM: am.office, PM: pm.office }, role: { AM: am.role, PM: pm.role }, flex: { AM: am.flex, PM: pm.flex }, cost });
       }
     }
@@ -507,6 +514,9 @@ function changeReason(cell: PlanCell, otherCell: PlanCell, otherHalfName: Half, 
   if (!to) return "Their morning office is closed this afternoon and the other office doesn't need them";
   if (to.role === "SCRIBE") return `${to.providerName ?? "The doctor"} has no scribe otherwise`;
   const otherHalf = otherCell.suggested;
+  if (otherHalf?.role === "SCRIBE" && otherHalf.office === to.office) {
+    return `Scribing for ${otherHalf.providerName ?? "a doctor"} in ${OFFICE_LABELS[to.office]} in the ${HALF_LABELS[otherHalfName].toLowerCase()}, so rooming there too`;
+  }
   // Only a drive saved against where they already are the other half — if
   // that half is moving too, the pair of moves is about something else.
   const savesDrive =
