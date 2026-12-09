@@ -20,6 +20,7 @@ model Provider {
 
   scheduleSlots      ProviderScheduleSlot[]
   absences           ProviderAbsence[]
+  officeOverrides    ProviderOfficeOverride[]
   patientCounts      PatientCount[]
   dedicatedScribes   Staff[]                @relation("DedicatedScribeFor")
   fallbackConditions ScribeFallback[]       @relation("ScribeFallbackConditional")
@@ -79,6 +80,24 @@ model ProviderAbsence {
   lateMinutes Int?
   surgery     Boolean  @default(false)
   createdAt   DateTime @default(now())
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, date, half])
+}
+
+// A one-off office for a provider on a specific date+half, overriding their
+// weekly template (ProviderScheduleSlot.office). Set when the manager taps a
+// provider's cell in the provider calendar to Bethesda/Germantown for that
+// date; it keeps the recurring template untouched while still placing the
+// doctor at the chosen office that day.
+model ProviderOfficeOverride {
+  id         String   @id @default(cuid())
+  providerId String
+  date       String
+  half       String
+  office     String
+  createdAt  DateTime @default(now())
 
   provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
 

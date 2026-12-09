@@ -17,10 +17,14 @@ export type ProviderHalfCell = {
   // than an explicit absence row for this exact date — so the UI can hint
   // that toggling it creates a one-off exception instead of editing history.
   fromTemplate: boolean;
+  // true when a one-off ProviderOfficeOverride puts this provider at a
+  // different office than their weekly template for this date+half.
+  fromOverride: boolean;
   // Which office the weekly template has this provider at for this
   // weekday+half, regardless of today's actual present/absent/surgery
   // status — shown as a small B/G letter in the UI. Null when the template
-  // doesn't put them at either office that half.
+  // doesn't put them at either office that half. With an override, this is
+  // the override's office instead.
   office: Office | null;
 };
 
@@ -32,10 +36,11 @@ export type ProviderCalendarRow = {
 };
 
 async function getProviderCalendarForDates(dates: string[]): Promise<ProviderCalendarRow[]> {
-  const [providers, absences, overrides, templateSlots] = await Promise.all([
+  const [providers, absences, overrides, officeOverrides, templateSlots] = await Promise.all([
     prisma.provider.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     prisma.providerAbsence.findMany({ where: { date: { in: dates } } }),
     prisma.providerAutoOverride.findMany({ where: { date: { in: dates } } }),
+    prisma.providerOfficeOverride.findMany({ where: { date: { in: dates } } }),
     prisma.providerScheduleSlot.findMany(),
   ]);
 
@@ -48,15 +53,22 @@ async function getProviderCalendarForDates(dates: string[]): Promise<ProviderCal
       for (const half of HALVES) {
         const slot = weekday === null ? undefined : templateSlots.find((s) => s.providerId === p.id && s.weekday === weekday && s.half === half);
         const office = (slot?.office as Office | null) ?? null;
+        const override = officeOverrides.find((o) => o.providerId === p.id && o.date === date && o.half === half);
 
         const matching = rows.filter((a) => a.half === "ALL" || a.half === half);
         if (matching.length > 0) {
-          halves[half] = { status: matching.some((a) => a.surgery) ? "SURGERY" : "ABSENT", fromTemplate: false, office };
+          halves[half] = { status: matching.some((a) => a.surgery) ? "SURGERY" : "ABSENT", fromTemplate: false, fromOverride: false, office };
+          continue;
+        }
+        // An explicit one-off office wins over the template (and over a
+        // template surgery default) for this date+half.
+        if (override) {
+          halves[half] = { status: "PRESENT", fromTemplate: false, fromOverride: true, office: override.office as Office };
           continue;
         }
         const overridden = overrides.some((o) => o.providerId === p.id && o.date === date && o.half === half);
         const defaultsToSurgery = !overridden && Boolean(slot?.surgery);
-        halves[half] = { status: defaultsToSurgery ? "SURGERY" : "PRESENT", fromTemplate: defaultsToSurgery, office };
+        halves[half] = { status: defaultsToSurgery ? "SURGERY" : "PRESENT", fromTemplate: defaultsToSurgery, fromOverride: false, office };
       }
       days[date] = halves;
     }

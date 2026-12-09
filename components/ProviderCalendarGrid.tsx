@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import type { ProviderCalendarRow, ProviderHalfCell } from "@/lib/calendar";
+import type { ProviderCalendarRow, ProviderHalfCell, ProviderHalfStatus } from "@/lib/calendar";
 import { effectiveMonday, effectiveScheduleDate, mondayOf, weekdayIndex } from "@/lib/date";
 import { federalHolidayName, HOLIDAY_COLOR, WORKING_HOLIDAY_COLOR } from "@/lib/holidays";
 import { holidayCellLook } from "@/lib/holidayTheme";
@@ -23,11 +23,24 @@ const ABSENT_COLOR = OFF_COLOR;
 // neutral gray.
 const OFF_DUTY_COLOR = "#cbd5e1";
 const STATUS_LABEL = { PRESENT: "present", ABSENT: "absent", SURGERY: "in surgery" } as const;
-// Click cycles office -> absent -> surgery -> back to office. Coming back to
-// "office" never asks which one — a provider's office for a given weekday
-// half comes from the template and doesn't change week to week, so there's
-// nothing to cycle between Bethesda and Germantown.
-const NEXT_STATUS = { PRESENT: "ABSENT", ABSENT: "SURGERY", SURGERY: "PRESENT" } as const;
+// Click cycles Bethesda -> Germantown -> Surgery -> Out -> Bethesda. The
+// first two are one-off office overrides for this date+half (see
+// ProviderOfficeOverride); the last two are the existing absence/surgery
+// rows. "Out" is the red X / absent state.
+const NEXT_OFFICE_CYCLE: { status: ProviderHalfStatus; office?: Office | null }[] = [
+  { status: "PRESENT", office: "BETHESDA" },
+  { status: "PRESENT", office: "GERMANTOWN" },
+  { status: "SURGERY" },
+  { status: "ABSENT" },
+];
+
+function nextCell(cell: ProviderHalfCell): { status: ProviderHalfStatus; office?: Office | null } {
+  if (cell.status === "PRESENT" && cell.office === "BETHESDA") return NEXT_OFFICE_CYCLE[1];
+  if (cell.status === "PRESENT" && cell.office === "GERMANTOWN") return NEXT_OFFICE_CYCLE[2];
+  if (cell.status === "PRESENT") return NEXT_OFFICE_CYCLE[0]; // off-duty/unknown -> Bethesda
+  if (cell.status === "SURGERY") return NEXT_OFFICE_CYCLE[3];
+  return NEXT_OFFICE_CYCLE[0]; // Out -> Bethesda
+}
 const OFFICE_LETTER: Record<Office, string> = { BETHESDA: "B", GERMANTOWN: "G" };
 
 // A closed holiday (purple) overrides every cell in its column; an open
@@ -59,7 +72,6 @@ const WEEKDAY_LETTERS = ["M", "T", "W", "Th", "F"];
 // Rendered by the page itself, alongside the title/toggle/nav row, instead
 // of inside the grid — see StaffLegend for why.
 export function ProviderLegend() {
-  const { current } = useWhoAmI();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-bold opacity-60">
       <span className="flex items-center gap-1">
@@ -80,7 +92,7 @@ export function ProviderLegend() {
       <span className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: HOLIDAY_COLOR }} /> Holiday
       </span>
-      {current && <span className="hidden opacity-70 lg:inline">tap AM/PM to cycle office → absent → surgery</span>}
+      <span className="hidden opacity-70 lg:inline">tap AM/PM to cycle Bethesda → Germantown → Surgery → Out</span>
     </div>
   );
 }
@@ -208,11 +220,17 @@ export default function ProviderCalendarGrid({
 
   async function toggle(providerId: string, date: string, half: Half, cell: ProviderHalfCell) {
     const key = `${providerId}:${date}:${half}`;
-    const next = NEXT_STATUS[cell.status];
+    const next = nextCell(cell);
     setError(null);
     setPending(key);
     try {
-      await postJSON("/api/absences/provider/half", "POST", { providerId, date, half, status: next });
+      await postJSON("/api/absences/provider/half", "POST", {
+        providerId,
+        date,
+        half,
+        status: next.status,
+        ...(next.status === "PRESENT" && next.office ? { office: next.office } : {}),
+      });
       startTransition(() => router.refresh());
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong");
@@ -305,7 +323,7 @@ export default function ProviderCalendarGrid({
                     ? `${row.name} — ${date} ${HALF_LABELS[half]}: ${holiday}`
                     : `${row.name} — ${date} ${HALF_LABELS[half]}: ${
                         cell.status === "PRESENT" && !officeName ? "off duty" : STATUS_LABEL[cell.status]
-                      }${officeName ? ` at ${officeName}` : ""}${cell.fromTemplate ? " (usual surgery day)" : ""}`;
+                      }${officeName ? ` at ${officeName}` : ""}${cell.fromOverride ? " (one-off office override for this date)" : ""}${cell.fromTemplate ? " (usual surgery day)" : ""}`;
                   return (
                     <td
                       key={key}
@@ -321,9 +339,14 @@ export default function ProviderCalendarGrid({
                         style={{
                           // A closed holiday in its own colors where it has a theme (lib/holidayTheme.ts).
                           background: (closedHoliday && holidayCellLook(date)?.background) || cellColor(cell, closedHoliday),
-                          boxShadow: cell.fromTemplate ? "inset 0 0 0 2px rgba(255,255,255,0.6)" : undefined,
+                          boxShadow: cell.fromOverride
+                            ? "inset 0 0 0 2px rgba(255,255,255,0.9)"
+                            : cell.fromTemplate
+                              ? "inset 0 0 0 2px rgba(255,255,255,0.6)"
+                              : undefined,
                         }}
                       >
+                        {cell.fromOverride && <span className="absolute left-1 top-1 h-1.5 w-1.5 rounded-full bg-white/90" aria-hidden />}
                         <span
                           className={`flex w-full items-center justify-center font-extrabold ${cellTextClass(cell, closedHoliday)} ${dense ? "text-[9px]" : "text-xs"}`}
                           // An office cell's text follows its color (and any holiday theme).
