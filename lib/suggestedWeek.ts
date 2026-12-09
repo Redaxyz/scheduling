@@ -540,7 +540,8 @@ function describeProviderChanges(
   dates: string[],
   absences: { date: string; half: string; surgery: boolean; lateMinutes: number | null; provider: { id: string; name: string; active: boolean } }[],
   autoOverrides: { date: string; half: string; provider: { id: string; name: string; active: boolean } }[],
-  slots: { providerId: string; weekday: number; half: string; surgery: boolean }[]
+  slots: { providerId: string; weekday: number; half: string; office: string | null; surgery: boolean }[],
+  officeOverrides: { date: string; half: string; office: string; provider: { id: string; name: string; active: boolean } }[]
 ): ProviderChange[] {
   const halfWord = (h: string) => (h === "AM" ? "morning" : "afternoon");
   // Only absences from a half they'd actually be working — a day off they
@@ -565,6 +566,16 @@ function describeProviderChanges(
     if (!o.provider.active) continue;
     out.push({ date: o.date, provider: o.provider.name, text: `seeing patients in the ${halfWord(o.half)} instead of surgery`, order: o.half === "PM" ? 1 : 0 });
   }
+  // A doctor seeing patients at the office they aren't usually at that half.
+  for (const o of officeOverrides) {
+    if (!o.provider.active) continue;
+    const weekday = weekdayIndex(o.date);
+    const usual = slots.find((s) => s.providerId === o.provider.id && s.weekday === weekday && s.half === o.half);
+    const at = OFFICE_LABELS[o.office as Office] ?? o.office;
+    const instead = !usual ? " (usually off)" : usual.office !== o.office ? ` instead of ${OFFICE_LABELS[usual.office as Office] ?? usual.office}` : usual.surgery ? " instead of surgery" : null;
+    if (instead === null) continue;
+    out.push({ date: o.date, provider: o.provider.name, text: `in ${at} in the ${halfWord(o.half)}${instead}`, order: o.half === "PM" ? 1 : 0 });
+  }
   // "Out in the morning" + "out in the afternoon" the same day reads better
   // as one "out all day".
   for (const c of [...out]) {
@@ -588,10 +599,12 @@ function describeProviderChanges(
 // for a manager when anything here is new to them.
 export async function getProviderChanges(monday: string): Promise<{ changes: ProviderChange[]; templateKey: string }> {
   const dates = weekDates(monday);
-  const [absences, autoOverrides, slots] = await Promise.all([
+  const [absences, autoOverrides, slots, officeOverrides] = await Promise.all([
     prisma.providerAbsence.findMany({ where: { date: { in: dates } }, include: { provider: true } }),
     prisma.providerAutoOverride.findMany({ where: { date: { in: dates } }, include: { provider: true } }),
     prisma.providerScheduleSlot.findMany({ where: { office: { not: null } } }),
+    // Tolerates the ProviderOfficeOverride table not existing yet.
+    prisma.providerOfficeOverride.findMany({ where: { date: { in: dates } }, include: { provider: true } }).catch(() => []),
   ]);
   const template = slots
     .map((s) => `${s.providerId}:${s.weekday}:${s.half}:${s.office}:${s.surgery ? 1 : 0}`)
@@ -599,7 +612,7 @@ export async function getProviderChanges(monday: string): Promise<{ changes: Pro
     .join("|");
   let hash = 0;
   for (let i = 0; i < template.length; i++) hash = (Math.imul(hash, 31) + template.charCodeAt(i)) | 0;
-  return { changes: describeProviderChanges(dates, absences, autoOverrides, slots), templateKey: `template:${(hash >>> 0).toString(36)}` };
+  return { changes: describeProviderChanges(dates, absences, autoOverrides, slots, officeOverrides), templateKey: `template:${(hash >>> 0).toString(36)}` };
 }
 
 export const providerChangeKey = (c: ProviderChange) => `${c.date}|${c.provider}|${c.text}`;

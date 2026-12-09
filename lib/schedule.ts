@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { weekDates, weekdayIndex } from "./date";
 import { arriveNote, leaveNote } from "./timing";
 import { worksOn } from "./staffDates";
+import { findOfficeOverrides, withOfficeOverrides } from "./providerOffice";
 import { HALVES, OFFICES, providerBusynessTier, SCRIBE_PRIORITY, type Half, type Office, type Role } from "./types";
 
 export type ProviderCell = {
@@ -312,7 +313,7 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
   const weekday = weekdayIndex(date);
 
   const [
-    scheduleSlots,
+    templateSlots,
     providerAbsences,
     providerAutoOverrides,
     allStaff,
@@ -323,6 +324,7 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
     allProviders,
     staffTemplateSlots,
     optedInRows,
+    officeOverrides,
   ] = await Promise.all([
     weekday === null
       ? Promise.resolve([])
@@ -340,14 +342,28 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
     prisma.assignment.findMany({ where: { date }, include: { staff: true, provider: true } }),
     weekday === null ? Promise.resolve([]) : prisma.scribeFallback.findMany({ where: { weekday } }),
     prisma.autoOverride.findMany({ where: { date } }),
-    prisma.provider.findMany({ where: { active: true }, select: { name: true } }),
+    prisma.provider.findMany(),
     weekday === null ? Promise.resolve([]) : prisma.staffScheduleSlot.findMany({ where: { weekday }, include: { provider: true } }),
     // Opted-in status is per PERSON, not per weekday — someone with a
     // template row on any other day has still fully switched over, even if
     // today happens to be a gap (= off duty) in what they filled in.
     prisma.staffScheduleSlot.findMany({ select: { staffId: true }, distinct: ["staffId"] }),
+    findOfficeOverrides([date]),
   ]);
-  const providerNames = new Set(allProviders.map((p) => p.name));
+  const providerNames = new Set(allProviders.filter((p) => p.active).map((p) => p.name));
+  // The template as it stands today: a provider moved to their other office
+  // (or into clinic on a usual surgery/off half) for just this date replaces
+  // their usual slot (see lib/providerOffice.ts).
+  const providerById = new Map(allProviders.map((p) => [p.id, p]));
+  const scheduleSlots =
+    weekday === null
+      ? templateSlots
+      : withOfficeOverrides(
+          templateSlots,
+          officeOverrides.filter((o) => providerById.has(o.providerId)),
+          date,
+          (o) => ({ id: `override:${o.providerId}:${o.half}`, providerId: o.providerId, weekday, half: o.half, office: o.office, surgery: false, provider: providerById.get(o.providerId)! })
+        );
   const optedInStaffIds = new Set(optedInRows.map((r) => r.staffId));
   const templateSlotFor = (staffId: string, half: Half) => staffTemplateSlots.find((t) => t.staffId === staffId && t.half === half);
 
@@ -1009,7 +1025,7 @@ function blankCell(isOut: boolean, lateMinutes: number | null): MyScheduleCell {
 export async function getWeekScheduleForAllStaff(mondayStr: string): Promise<MyScheduleRow[]> {
   const dates = weekDates(mondayStr);
 
-  const [allStaff, allScheduleSlots, providerAbsences, providerAutoOverrides, staffAbsences, scribeFallbacks, providers, allStaffTemplateSlots, days] =
+  const [allStaff, allScheduleSlots, providerAbsences, providerAutoOverrides, staffAbsences, scribeFallbacks, providers, allStaffTemplateSlots, days, officeOverrides] =
     await Promise.all([
       prisma.staff.findMany({ where: { active: true, usesApp: true }, orderBy: { name: "asc" } }),
       prisma.providerScheduleSlot.findMany(),
@@ -1020,6 +1036,7 @@ export async function getWeekScheduleForAllStaff(mondayStr: string): Promise<MyS
       prisma.provider.findMany({ where: { active: true }, select: { id: true, name: true } }),
       prisma.staffScheduleSlot.findMany(),
       Promise.all(dates.map((date) => getDaySchedule(date))),
+      findOfficeOverrides(dates),
     ]);
   const staff = allStaff.filter((s) => worksOn(s.name, dates[0]));
   const optedInStaffIds = new Set(allStaffTemplateSlots.map((t) => t.staffId));
@@ -1102,7 +1119,12 @@ export async function getWeekScheduleForAllStaff(mondayStr: string): Promise<MyS
         // real 1:1 slots a specific substitute can be said to fill; default
         // rooming is an uncounted shared list, so there's no single sub to
         // name there — stays blank, same as having no duty at all.
-        const weekdaySlots = allScheduleSlots.filter((row) => row.weekday === weekday);
+        const weekdaySlots = withOfficeOverrides(
+          allScheduleSlots.filter((row) => row.weekday === weekday),
+          officeOverrides,
+          date,
+          (o) => ({ id: `override:${o.providerId}:${o.half}`, providerId: o.providerId, weekday, half: o.half, office: o.office, surgery: false })
+        );
         const dateProviderAbsences = providerAbsences.filter((a) => a.date === date);
         const dateProviderAutoOverrides = providerAutoOverrides.filter((o) => o.date === date);
         const { isActive } = buildActivity(weekdaySlots, dateProviderAbsences, dateProviderAutoOverrides);

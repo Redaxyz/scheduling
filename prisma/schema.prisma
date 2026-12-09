@@ -26,6 +26,7 @@ model Provider {
   fallbackTargets    ScribeFallback[]       @relation("ScribeFallbackTarget")
   assignments        Assignment[]
   autoOverrides      ProviderAutoOverride[]
+  officeOverrides    ProviderOfficeOverride[]
   staffScheduleSlots StaffScheduleSlot[]
 }
 
@@ -57,6 +58,22 @@ model ProviderAutoOverride {
   providerId String
   date       String
   half       String
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, date, half])
+}
+
+// A provider seeing patients at `office` for one date+half, whatever their
+// weekly template says (their other office, a usual surgery half, or a half
+// they're usually off) — set by cycling a cell on the provider calendar. An
+// explicit ProviderAbsence for that half still wins.
+model ProviderOfficeOverride {
+  id         String @id @default(cuid())
+  providerId String
+  date       String
+  half       String
+  office     String
 
   provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
 

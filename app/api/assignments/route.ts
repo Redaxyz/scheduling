@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getDaySchedule, getFreeStaff, getXrayEligible } from "@/lib/schedule";
-import { weekdayIndex } from "@/lib/date";
 import { HALVES, OFFICES, ROLES, type Half, type Office } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
@@ -64,14 +63,10 @@ export async function POST(req: NextRequest) {
     if (typeof providerId !== "string") {
       return NextResponse.json({ error: "A substitute scribe assignment needs a providerId." }, { status: 400 });
     }
-    const weekday = weekdayIndex(date);
-    const slot =
-      weekday === null
-        ? null
-        : await prisma.providerScheduleSlot.findFirst({
-            where: { providerId, half, office, weekday },
-          });
-    if (!slot) {
+    // Against the live day, so a doctor moved to their other office for
+    // this half (a ProviderOfficeOverride) can get a scribe there.
+    const seeing = day.halves[half as Half][office as Office].providers.some((p) => p.provider.id === providerId);
+    if (!seeing) {
       return NextResponse.json({ error: "That provider isn't scheduled at that office/half." }, { status: 400 });
     }
     const existingScribe = await prisma.assignment.findFirst({

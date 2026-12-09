@@ -23,11 +23,21 @@ const ABSENT_COLOR = OFF_COLOR;
 // neutral gray.
 const OFF_DUTY_COLOR = "#cbd5e1";
 const STATUS_LABEL = { PRESENT: "present", ABSENT: "absent", SURGERY: "in surgery" } as const;
-// Click cycles office -> absent -> surgery -> back to office. Coming back to
-// "office" never asks which one — a provider's office for a given weekday
-// half comes from the template and doesn't change week to week, so there's
-// nothing to cycle between Bethesda and Germantown.
-const NEXT_STATUS = { PRESENT: "ABSENT", ABSENT: "SURGERY", SURGERY: "PRESENT" } as const;
+// Click cycles Bethesda -> Germantown -> surgery -> absent -> Bethesda, so a
+// doctor can be put at the office they aren't usually at for one half. On a
+// half they're usually off, "absent" is just off duty again (as the template
+// has them), rather than an absence from a half they never had.
+type CycleStep = Office | "SURGERY" | "ABSENT" | "OFF";
+function currentStep(cell: ProviderHalfCell): CycleStep {
+  if (cell.status !== "PRESENT") return cell.status;
+  return cell.office ?? "OFF";
+}
+function nextStatus(cell: ProviderHalfCell): string {
+  const cycle: CycleStep[] = ["BETHESDA", "GERMANTOWN", "SURGERY", cell.usualOffice ? "ABSENT" : "OFF"];
+  const i = cycle.indexOf(currentStep(cell));
+  const next = cycle[(i + 1) % cycle.length];
+  return next === "OFF" ? "PRESENT" : next;
+}
 const OFFICE_LETTER: Record<Office, string> = { BETHESDA: "B", GERMANTOWN: "G" };
 
 // A closed holiday (purple) overrides every cell in its column; an open
@@ -80,7 +90,10 @@ export function ProviderLegend() {
       <span className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: HOLIDAY_COLOR }} /> Holiday
       </span>
-      {current && <span className="hidden opacity-70 lg:inline">tap AM/PM to cycle office → absent → surgery</span>}
+      <span className="flex items-center gap-1">
+        <span className="inline-block h-2.5 w-2.5 rounded-full bg-white ring-2 ring-inset ring-amber-500" /> Not their usual office
+      </span>
+      {current && <span className="hidden opacity-70 lg:inline">tap AM/PM to cycle Bethesda → Germantown → surgery → absent</span>}
     </div>
   );
 }
@@ -208,7 +221,7 @@ export default function ProviderCalendarGrid({
 
   async function toggle(providerId: string, date: string, half: Half, cell: ProviderHalfCell) {
     const key = `${providerId}:${date}:${half}`;
-    const next = NEXT_STATUS[cell.status];
+    const next = nextStatus(cell);
     setError(null);
     setPending(key);
     try {
@@ -305,7 +318,9 @@ export default function ProviderCalendarGrid({
                     ? `${row.name} — ${date} ${HALF_LABELS[half]}: ${holiday}`
                     : `${row.name} — ${date} ${HALF_LABELS[half]}: ${
                         cell.status === "PRESENT" && !officeName ? "off duty" : STATUS_LABEL[cell.status]
-                      }${officeName ? ` at ${officeName}` : ""}${cell.fromTemplate ? " (usual surgery day)" : ""}`;
+                      }${officeName ? ` at ${officeName}` : ""}${cell.fromTemplate ? " (usual surgery day)" : ""}${
+                        cell.moved ? ` (usually ${cell.usualOffice ? OFFICE_LABELS[cell.usualOffice] : "off"})` : ""
+                      }`;
                   return (
                     <td
                       key={key}
@@ -321,7 +336,8 @@ export default function ProviderCalendarGrid({
                         style={{
                           // A closed holiday in its own colors where it has a theme (lib/holidayTheme.ts).
                           background: (closedHoliday && holidayCellLook(date)?.background) || cellColor(cell, closedHoliday),
-                          boxShadow: cell.fromTemplate ? "inset 0 0 0 2px rgba(255,255,255,0.6)" : undefined,
+                          // An amber ring: at the office they aren't usually at this half.
+                          boxShadow: cell.fromTemplate ? "inset 0 0 0 2px rgba(255,255,255,0.6)" : cell.moved && !closedHoliday ? "inset 0 0 0 3px #f59e0b" : undefined,
                         }}
                       >
                         <span

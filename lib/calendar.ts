@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { worksOn } from "./staffDates";
 import { monthWeekdays, weekDates, weekdayIndex } from "./date";
 import { HALVES, type Half, type Office } from "./types";
+import { findOfficeOverrides } from "./providerOffice";
 
 // Per half-day: an explicit ProviderAbsence row (SURGERY if flagged, else
 // ABSENT) always wins; failing that, the provider's own template defaults
@@ -17,11 +18,15 @@ export type ProviderHalfCell = {
   // than an explicit absence row for this exact date — so the UI can hint
   // that toggling it creates a one-off exception instead of editing history.
   fromTemplate: boolean;
-  // Which office the weekly template has this provider at for this
-  // weekday+half, regardless of today's actual present/absent/surgery
-  // status — shown as a small B/G letter in the UI. Null when the template
-  // doesn't put them at either office that half.
+  // Where they're seeing patients this half: the weekly template's office,
+  // or a one-off ProviderOfficeOverride's. For an absent/surgery half it's
+  // the template's. Null when neither puts them at an office.
   office: Office | null;
+  // The template's office for this weekday+half, whatever today holds.
+  usualOffice: Office | null;
+  // In clinic somewhere the template doesn't have them this half (their
+  // other office, or a usual surgery/off half) — a one-off.
+  moved: boolean;
 };
 
 export type ProviderCalendarRow = {
@@ -32,11 +37,12 @@ export type ProviderCalendarRow = {
 };
 
 async function getProviderCalendarForDates(dates: string[]): Promise<ProviderCalendarRow[]> {
-  const [providers, absences, overrides, templateSlots] = await Promise.all([
+  const [providers, absences, overrides, templateSlots, officeOverrides] = await Promise.all([
     prisma.provider.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     prisma.providerAbsence.findMany({ where: { date: { in: dates } } }),
     prisma.providerAutoOverride.findMany({ where: { date: { in: dates } } }),
     prisma.providerScheduleSlot.findMany(),
+    findOfficeOverrides(dates),
   ]);
 
   return providers.map((p) => {
@@ -51,12 +57,18 @@ async function getProviderCalendarForDates(dates: string[]): Promise<ProviderCal
 
         const matching = rows.filter((a) => a.half === "ALL" || a.half === half);
         if (matching.length > 0) {
-          halves[half] = { status: matching.some((a) => a.surgery) ? "SURGERY" : "ABSENT", fromTemplate: false, office };
+          halves[half] = { status: matching.some((a) => a.surgery) ? "SURGERY" : "ABSENT", fromTemplate: false, office, usualOffice: office, moved: false };
+          continue;
+        }
+        const elsewhere = officeOverrides.find((o) => o.providerId === p.id && o.date === date && o.half === half);
+        if (elsewhere) {
+          const at = elsewhere.office as Office;
+          halves[half] = { status: "PRESENT", fromTemplate: false, office: at, usualOffice: office, moved: at !== office || Boolean(slot?.surgery) };
           continue;
         }
         const overridden = overrides.some((o) => o.providerId === p.id && o.date === date && o.half === half);
         const defaultsToSurgery = !overridden && Boolean(slot?.surgery);
-        halves[half] = { status: defaultsToSurgery ? "SURGERY" : "PRESENT", fromTemplate: defaultsToSurgery, office };
+        halves[half] = { status: defaultsToSurgery ? "SURGERY" : "PRESENT", fromTemplate: defaultsToSurgery, office, usualOffice: office, moved: false };
       }
       days[date] = halves;
     }
