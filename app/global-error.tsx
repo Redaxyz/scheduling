@@ -2,11 +2,13 @@
 
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/reportClientError";
+import { reloadIfStaleChunk } from "@/lib/staleChunk";
 
 // Last resort when the app's own layout crashes, so it has to bring its own
 // <html> and <body> and can't rely on the app's styles.
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
+    if (reloadIfStaleChunk(error)) return;
     if (!error.digest) reportClientError(error);
   }, [error]);
 
