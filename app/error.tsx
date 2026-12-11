@@ -2,12 +2,14 @@
 
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/reportClientError";
+import { reloadIfStaleChunk } from "@/lib/staleChunk";
 
 // Shown instead of a blank "Application error" page when a page crashes.
 // Errors from the server side carry a digest and were already reported there
 // (see instrumentation.ts).
 export default function PageError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
+    if (reloadIfStaleChunk(error)) return;
     if (!error.digest) reportClientError(error);
   }, [error]);
 
