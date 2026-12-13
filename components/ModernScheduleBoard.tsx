@@ -7,7 +7,7 @@ import type { DaySchedule, FreeStaffMember, PositionRef, ProviderCell } from "@/
 import type { SwapRequestView } from "@/lib/swap";
 import { effectiveScheduleDate, formatDayShort, formatLong } from "@/lib/date";
 import { nextOfficeDay, previousOfficeDay } from "@/lib/holidays";
-import { HALVES, HALF_LABELS, OFFICES, OFFICE_LABELS, type Half, type Office, type Role } from "@/lib/types";
+import { HALVES, HALF_LABELS, OFFICES, OFFICE_LABELS, providerTakesScribe, type Half, type Office, type Role } from "@/lib/types";
 import { useWhoAmI } from "@/lib/whoami";
 import AutoRefresh from "@/components/AutoRefresh";
 import ScheduleDateNav from "@/components/ScheduleDateNav";
@@ -513,11 +513,12 @@ function ProviderRow({
       : run(() => postJSON("/api/auto-override", "POST", { staffId: cell.scribe!.staffId, date, half }));
 
   const hoverClass = "ring-2 ring-[var(--theme-accent)]";
+  const takesScribe = providerTakesScribe(cell.provider.name);
   const doctor = doctorColor(cell.provider.name);
   const holiday = useHoliday();
 
   return (
-    <DropZone active={isManager} onDrop={onDropStaff} hoverClassName={hoverClass} className={`flex grow flex-wrap items-center gap-2 py-1 ${dark ? "border-b border-white/10" : "border-b border-slate-100"}`}>
+    <DropZone active={isManager && (takesScribe || !!cell.scribe)} onDrop={onDropStaff} hoverClassName={hoverClass} className={`flex grow flex-wrap items-center gap-2 py-1 ${dark ? "border-b border-white/10" : "border-b border-slate-100"}`}>
       {/* In a holiday theme the name is plain black/white (colored names
           wouldn't read on the holiday colors); a dot in the doctor's color
           keeps them matched to their scribe. */}
@@ -558,7 +559,7 @@ function ProviderRow({
             }
           />
         </span>
-      ) : (
+      ) : takesScribe ? (
         <span className="flex flex-wrap items-center gap-2">
           <span className={`text-xs font-bold ${holiday ? (dark ? "text-white" : "text-black") : dark ? "text-red-400" : "text-red-600"}`}>OPEN</span>
           <TakeRoleButton
@@ -582,7 +583,7 @@ function ProviderRow({
             }
           />
         </span>
-      )}
+      ) : null}
     </DropZone>
   );
 }
