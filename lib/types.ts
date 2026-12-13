@@ -54,6 +54,14 @@ const PATIENTS_PER_HALF_BY_TIER: Record<number, number> = { 1: 20, 2: 13, 3: 5 }
 // except on Fridays (weekday 4), when they see patients in person.
 const TELEHEALTH_EXCEPT_FRIDAY = ["Brian", "Jessica"];
 
+// Providers who no longer get a scribe: the home page shows just their name,
+// with no "OPEN" tag and no button to add one.
+const NO_SCRIBE_PROVIDERS = ["Brian", "Jessica"];
+
+export function providerTakesScribe(providerName: string): boolean {
+  return !NO_SCRIBE_PROVIDERS.some((n) => providerName.includes(n));
+}
+
 export function expectedPatientsPerHalf(providerName: string, weekday: number | null): number {
   if (weekday !== 4 && TELEHEALTH_EXCEPT_FRIDAY.some((n) => providerName.includes(n))) return 0;
   return PATIENTS_PER_HALF_BY_TIER[providerBusynessTier(providerName)] ?? PATIENTS_PER_HALF_BY_TIER[DEFAULT_BUSYNESS_TIER];
