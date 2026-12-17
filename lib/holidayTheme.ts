@@ -324,8 +324,15 @@ function endedEarly(o: Occurrence, today: number): boolean {
   });
 }
 
+// A holiday's theme run by hand over set days (inclusive, Eastern), ahead
+// of everything else. Christmas 2026 was wanted from Thursday Dec 17 through
+// Sunday Dec 27, two days after Christmas, not just its own week.
+const EXTRA_RUNS: { key: HolidayKey; from: string; to: string }[] = [{ key: "christmas", from: "2026-12-17", to: "2026-12-27" }];
+
 // The holiday theme for a given day (YYYY-MM-DD), or null on an ordinary day.
 export function holidayFor(date: string): HolidayKey | null {
+  const extra = EXTRA_RUNS.find((r) => r.from <= date && date <= r.to);
+  if (extra) return extra.key;
   const year = Number(date.slice(0, 4));
   const today = dayNumber(date);
   const all = occurrences([year - 1, year, year + 1]).filter((o) => !endedEarly(o, today));
