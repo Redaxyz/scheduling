@@ -882,6 +882,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           </div>
         </div>
         {board.days.some((d) => d.locked && d.halves) && <p className="text-xs font-bold opacity-50">Dimmed days are already past and can&apos;t be changed here.</p>}
+        <TimeOffList board={board} />
       </div>
       {dragging && createPortal(
         <div
@@ -900,5 +901,51 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
       )}
       {pickedCard()}
     </div>
+  );
+}
+
+const fmtDays = (n: number) => (n === 0 ? "0" : `${Math.floor(n) || ""}${n % 1 ? "½" : ""}`);
+
+// Under the grid: days out per person this month and over the last three,
+// fewest first, so whoever's had no time off lately is easy to spot (for a
+// half day off when the schedule allows).
+function TimeOffList({ board }: { board: WeekBoard }) {
+  const { timeOff } = board;
+  const byId = new Map(board.people.map((p) => [p.id, p]));
+  const rows = timeOff.rows
+    .filter((r) => byId.has(r.id))
+    .sort((a, b) => a.recent - b.recent || a.month - b.month || byId.get(a.id)!.name.localeCompare(byId.get(b.id)!.name));
+  if (rows.length === 0) return null;
+  return (
+    <section className="max-w-md pb-6 pt-2">
+      <h2 className="text-sm font-extrabold">Time off</h2>
+      <p className="mb-1 text-xs font-bold opacity-50">Days out, half days count as ½. Fewest first.</p>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-[11px] font-bold uppercase tracking-wide opacity-60">
+            <th className="py-0.5 font-bold">Person</th>
+            <th className="w-20 py-0.5 text-right font-bold">{timeOff.monthLabel}</th>
+            <th className="w-24 py-0.5 text-right font-bold">{timeOff.recentLabel}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const person = byId.get(r.id)!;
+            const look = pillLook(person);
+            return (
+              <tr key={r.id} className="border-t border-slate-200">
+                <td className="py-0.5">
+                  <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${look.className}`} style={look.style}>
+                    {person.name}
+                  </span>
+                </td>
+                <td className="py-0.5 text-right font-bold tabular-nums">{fmtDays(r.month)}</td>
+                <td className={`py-0.5 text-right font-extrabold tabular-nums ${r.recent === 0 ? "text-emerald-700" : ""}`}>{fmtDays(r.recent)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
   );
 }

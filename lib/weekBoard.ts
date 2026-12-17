@@ -1,8 +1,8 @@
 import { prisma } from "./prisma";
-import { findStaffPosition, getDaySchedule, type DaySchedule } from "./schedule";
+import { findStaffPosition, getDaySchedule, staffAbsenceMatches, type DaySchedule } from "./schedule";
 import { officeCap, officeLoad, planChangeKey, planWeek, type PlanMetrics, type ProviderChange } from "./suggestedWeek";
 import { setStaffHalfOut } from "./staffAbsence";
-import { weekDates } from "./date";
+import { addMonths, calendarMonthOf, monthWeekdays, weekDates } from "./date";
 import { sameSpot, type BoardSpot } from "./boardSpot";
 import { HALVES, OFFICES, OFFICE_STAPLES, type Half, type Office } from "./types";
 
@@ -41,9 +41,20 @@ export type BoardDay = {
   halves: Record<Half, BoardHalf> | null;
 };
 
+// Days out per person (a half day counts 0.5), listed under the grid so
+// the manager can see who's had little or no time off lately. `month` is
+// the month the week belongs to (calendarMonthOf), `recent` that month and
+// the two before it, booked days later in the month included.
+export type TimeOff = {
+  monthLabel: string;
+  recentLabel: string;
+  rows: { id: string; month: number; recent: number }[];
+};
+
 export type WeekBoard = {
   monday: string;
   people: BoardPerson[];
+  timeOff: TimeOff;
   days: BoardDay[];
   providerChanges: ProviderChange[];
   before: PlanMetrics;
@@ -122,7 +133,49 @@ export async function buildWeekBoard(monday: string): Promise<WeekBoard> {
     .map((s) => ({ id: s.id, name: s.name, color: s.color, isXray: s.kind === "XRAY", canScribe: s.canScribe, staple: OFFICE_STAPLES[s.name] ?? null }))
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  return { monday, people, days, providerChanges: plan.providerChanges, before: plan.before, after: plan.after };
+  const timeOff = await buildTimeOff(monday, people.map((p) => p.id));
+
+  return { monday, people, timeOff, days, providerChanges: plan.providerChanges, before: plan.before, after: plan.after };
+}
+
+const monthShort = (firstOfMonth: string) =>
+  new Date(`${firstOfMonth}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
+
+async function buildTimeOff(monday: string, staffIds: string[]): Promise<TimeOff> {
+  const month = calendarMonthOf(monday);
+  const first = addMonths(month, -2);
+  const monthDays = new Set(monthWeekdays(month));
+  const recentDays = new Set([...monthWeekdays(first), ...monthWeekdays(addMonths(month, -1)), ...monthDays]);
+  const sorted = [...recentDays].sort();
+  const rows = await prisma.staffAbsence.findMany({
+    where: { staffId: { in: staffIds }, date: { gte: sorted[0], lte: sorted[sorted.length - 1] } },
+  });
+  // A person's halves out on each day: a whole-day row, a half row, or a
+  // coming-in/leaving time that takes out a whole half (staffAbsenceMatches).
+  // Running late or leaving a bit early doesn't count.
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!recentDays.has(r.date)) continue;
+    for (const half of HALVES) {
+      if (!staffAbsenceMatches(half, r)) continue;
+      const key = `${r.staffId}|${r.date}`;
+      if (!out.has(key)) out.set(key, new Set());
+      out.get(key)!.add(half);
+    }
+  }
+  const totals = new Map(staffIds.map((id) => [id, { id, month: 0, recent: 0 }]));
+  for (const [key, halves] of out) {
+    const [staffId, date] = key.split("|");
+    const t = totals.get(staffId);
+    if (!t) continue;
+    t.recent += halves.size / 2;
+    if (monthDays.has(date)) t.month += halves.size / 2;
+  }
+  return {
+    monthLabel: monthShort(month),
+    recentLabel: `${monthShort(first)}–${monthShort(month)}`,
+    rows: [...totals.values()],
+  };
 }
 
 export type BoardMove = { date: string; half: Half; staffId: string; from: BoardSpot; to: BoardSpot };
