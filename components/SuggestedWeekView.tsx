@@ -9,7 +9,7 @@ import { HALVES, OFFICES, OFFICE_LABELS, type Half, type Office } from "@/lib/ty
 import { OFFICE_COLOR, OFFICE_INK } from "@/lib/colors";
 import { doctorColor, staffPill } from "@/lib/homeColors";
 import { roomingDeviation, sameSpot, type BoardSpot } from "@/lib/boardSpot";
-import type { BoardPerson, WeekBoard } from "@/lib/weekBoard";
+import type { BoardDay, BoardPerson, WeekBoard } from "@/lib/weekBoard";
 import { CHANGE_NOTICE_KEY, type ChangeNotice } from "./ProposedWeekButton";
 import MobileDateBar from "./MobileDateBar";
 
@@ -88,6 +88,24 @@ type Picked = { date: string; half: Half; staffId: string };
 
 const rowKey = (date: string, half: Half): RowKey => `${date}|${half}`;
 const HALF_SHORT: Record<Half, string> = { AM: "AM", PM: "PM" };
+
+// Mid-day drives across the week's open days: anyone at one office in the
+// morning and the other in the afternoon, a scribe following their doctor
+// across included.
+function middayDrives(days: BoardDay[], spots: (day: BoardDay, half: Half) => Record<string, BoardSpot> | undefined): number {
+  let n = 0;
+  for (const day of days) {
+    if (!day.halves || day.locked) continue;
+    const am = spots(day, "AM");
+    const pm = spots(day, "PM");
+    if (!am || !pm) continue;
+    for (const [id, a] of Object.entries(am)) {
+      const p = pm[id];
+      if (a.kind === "PLACED" && p?.kind === "PLACED" && a.office !== p.office) n++;
+    }
+  }
+  return n;
+}
 
 function initialGrid(board: WeekBoard, from: "proposed" | "current"): Grid {
   const grid: Grid = {};
@@ -213,6 +231,11 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
     }
     return out;
   }, [board.days, grid]);
+
+  // Drives follow the grid as people are moved, not just the planner's
+  // proposal.
+  const drivesBefore = useMemo(() => middayDrives(board.days, (d, h) => d.halves?.[h].current), [board.days]);
+  const drivesNow = useMemo(() => middayDrives(board.days, (d, h) => grid[rowKey(d.date, h)]), [board.days, grid]);
 
   const matchesProposal = useMemo(
     () => board.days.every((d) => !d.halves || HALVES.every((h) => Object.entries(d.halves![h].proposed).every(([id, s]) => sameSpot(s, grid[rowKey(d.date, h)][id])))),
@@ -772,7 +795,7 @@ export default function SuggestedWeekView({ board }: { board: WeekBoard }) {
           <span className="flex gap-3 font-bold opacity-60" title="The planner's proposal against the live schedule">
             {metric("Uneven halves", before.unevenHalves, after.unevenHalves)}
             {metric("Far-office days", before.farDays, after.farDays)}
-            {metric("Mid-day drives", before.switches, after.switches)}
+            {metric("Mid-day drives", drivesBefore, drivesNow)}
           </span>
         </div>
 
