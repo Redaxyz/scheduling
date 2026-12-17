@@ -41,6 +41,8 @@ type HolidayTheme = {
   // Shown beside each office's heading on Home, cycling. "svg:..." names one
   // of the drawn icons in components/HolidayDecor.tsx; anything else is emoji.
   icons: Record<Office, string[]>;
+  // Shown on the day itself only, not the rest of its week.
+  onlyOnDay?: boolean;
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -236,6 +238,16 @@ export const HOLIDAY_THEMES = {
     garland: { kind: "lights", colors: ["#dc2626", "#f8fafc", "#2563eb"] },
     icons: { BETHESDA: ["🎆", "🇺🇸", "🌭"], GERMANTOWN: ["🎇", "⭐", "🍔"] },
   },
+  bossday: {
+    name: "Boss's Day", // for Joanna; Oct 16, and only that day
+    days: day(10, 16),
+    onlyOnDay: true,
+    pageBg: "#fce7f3", offBg: "#f5d0e6",
+    BETHESDA: { bg: "#f472b6", dark: false, pattern: scatter(["💖", "🌸"], 0.22) }, // pink
+    GERMANTOWN: { bg: "#7e22ce", dark: true, pattern: scatter(["👑", "✨"], 0.26) }, // purple
+    garland: { kind: "lights", colors: ["#ec4899", "#a855f7", "#f9a8d4", "#c084fc", "#facc15"] },
+    icons: { BETHESDA: ["💐", "💖", "🎀"], GERMANTOWN: ["👑", "☕", "🏆"] },
+  },
   halloween: {
     name: "Halloween",
     days: day(10, 31),
@@ -349,7 +361,7 @@ export function holidayFor(date: string): HolidayKey | null {
   // nearer one, a tie going to the coming one, then list order.
   const monday = weekMonday(today);
   const distance = (o: Occurrence) => (o.start > today ? o.start - today : today - o.end);
-  const inWeek = all.filter((o) => themesWeek(o, monday));
+  const inWeek = all.filter((o) => !(HOLIDAY_THEMES[o.key] as HolidayTheme).onlyOnDay && themesWeek(o, monday));
   inWeek.sort(
     (a, b) =>
       distance(a) - distance(b) ||
