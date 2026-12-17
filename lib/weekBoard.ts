@@ -62,6 +62,7 @@ function liveSpots(day: DaySchedule, half: Half): Record<string, BoardSpot> {
   }
   for (const a of day.absent[half]) spots[a.id] ??= { kind: "OUT" };
   for (const u of day.unassigned[half]) spots[u.id] ??= { kind: "FREE" };
+  for (const f of day.floating[half]) spots[f.id] ??= { kind: "FREE" };
   return spots;
 }
 
