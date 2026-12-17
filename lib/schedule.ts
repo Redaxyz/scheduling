@@ -104,7 +104,7 @@ function absenceMatches(half: Half, absenceHalf: string) {
 // the half the person is partly there for, but they do take out a half the
 // person misses entirely: leaving at or before noon means no afternoon, and
 // coming in at or after noon means no morning.
-function staffAbsenceMatches(half: Half, row: { half: string; arriveAt: string | null; leaveAt: string | null }) {
+export function staffAbsenceMatches(half: Half, row: { half: string; arriveAt: string | null; leaveAt: string | null }) {
   if (absenceMatches(half, row.half)) return true;
   if (row.half !== "CUSTOM") return false;
   if (half === "PM") return row.leaveAt !== null && row.leaveAt <= "12:00";
