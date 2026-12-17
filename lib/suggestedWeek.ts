@@ -144,8 +144,10 @@ export type PlanChange = {
 export type PlanMetrics = {
   // Person-days that take someone to the office that isn't their preferred one.
   farDays: number;
-  // Person-days with a mid-day drive between offices (not counting someone
-  // scribing both halves).
+  // Person-days with a mid-day drive between offices: one office in the
+  // morning, the other in the afternoon. A scribe following their doctor
+  // across counts too: they still make the drive, even though the planner
+  // doesn't charge itself for it (see isSwitch).
   switches: number;
   // Halves where one office has at least one more rooming person than its
   // patient load calls for.
@@ -251,8 +253,13 @@ function balanceCost(
 const isFarDay = (preferred: Office, am: Placement | null, pm: Placement | null) =>
   (am !== null && am.office !== preferred) || (pm !== null && pm.office !== preferred);
 
+// The planner's cost: a scribe scribing both halves goes where their
+// doctors go, so it doesn't try to avoid that drive.
 const isSwitch = (am: Placement | null, pm: Placement | null) =>
-  am !== null && pm !== null && am.office !== pm.office && !(am.role === "SCRIBE" && pm.role === "SCRIBE");
+  isDrive(am, pm) && !(am!.role === "SCRIBE" && pm!.role === "SCRIBE");
+
+// What the Mid-day drives count shows: anyone who changes offices at lunch.
+const isDrive = (am: Placement | null, pm: Placement | null) => am !== null && pm !== null && am.office !== pm.office;
 
 function countMetrics(cells: Record<Half, PlanCell[]>, pick: (c: PlanCell) => Placement | null) {
   let farDays = 0;
@@ -261,7 +268,7 @@ function countMetrics(cells: Record<Half, PlanCell[]>, pick: (c: PlanCell) => Pl
     const am = pick(amCell);
     const pm = pick(cells.PM[i]);
     if (amCell.preferred && isFarDay(amCell.preferred, am, pm)) farDays++;
-    if (isSwitch(am, pm)) switches++;
+    if (isDrive(am, pm)) switches++;
   });
   return { farDays, switches };
 }
