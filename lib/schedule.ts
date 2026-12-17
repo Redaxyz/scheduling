@@ -76,6 +76,12 @@ export type DaySchedule = {
   // time only when it takes out the whole half) — the per-half version of
   // `ooo`, used by the proposed-schedule grid's Out column.
   absent: Record<Half, { id: string; name: string }[]>;
+  // Floating backups anyone can add (Staff.addableByAnyone) who don't use
+  // the app themselves (e.g. Lester): present and placed nowhere this half.
+  // Kept out of `unassigned` so they never show up as self-service options;
+  // listed only on the proposed-schedule grid's Unassigned column, so a
+  // manager can drag them in when the week is short-staffed.
+  floating: Record<Half, { id: string; name: string }[]>;
 };
 
 export type FreeStaffMember = {
@@ -458,6 +464,7 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
   const halves = {} as Record<Half, Record<Office, HalfSlot>>;
   const unassigned = {} as Record<Half, { id: string; name: string }[]>;
   const reassignable = {} as Record<Half, { id: string; name: string }[]>;
+  const floating = {} as Record<Half, { id: string; name: string }[]>;
 
   for (const half of HALVES) {
     halves[half] = {} as Record<Office, HalfSlot>;
@@ -857,6 +864,9 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
     const stillPresent = (s: (typeof staff)[number]) =>
       s.usesApp && !providerNames.has(s.name) && !isStaffAbsent(s.id, half);
     unassigned[half] = staff.filter((s) => stillPresent(s) && !placedStaffIds.has(s.id)).map((s) => ({ id: s.id, name: s.name }));
+    floating[half] = staff
+      .filter((s) => isFloatingBackup(s) && !providerNames.has(s.name) && !isStaffAbsent(s.id, half) && !placedStaffIds.has(s.id))
+      .map((s) => ({ id: s.id, name: s.name }));
     reassignable[half] = staff
       .filter((s) => stillPresent(s) && !committedStaffIds.has(s.id))
       .map((s) => ({ id: s.id, name: s.name }));
@@ -870,12 +880,18 @@ export async function getDaySchedule(date: string): Promise<DaySchedule> {
   const absent = {} as Record<Half, { id: string; name: string }[]>;
   for (const half of HALVES) {
     absent[half] = staff
-      .filter((s) => s.usesApp && !providerNames.has(s.name) && isStaffAbsent(s.id, half))
+      .filter((s) => (s.usesApp || isFloatingBackup(s)) && !providerNames.has(s.name) && isStaffAbsent(s.id, half))
       .map((s) => ({ id: s.id, name: s.name }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  return { date, weekday, halves, unassigned, reassignable, ooo, absent };
+  return { date, weekday, halves, unassigned, reassignable, ooo, absent, floating };
+}
+
+// A floating backup (e.g. Lester): anyone can add them, and they never log
+// in themselves.
+function isFloatingBackup(s: { usesApp: boolean; addableByAnyone: boolean }): boolean {
+  return s.addableByAnyone && !s.usesApp;
 }
 
 // Which staff are free to self-place, per half. Anyone not absent, not
