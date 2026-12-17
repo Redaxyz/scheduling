@@ -26,6 +26,12 @@ export type ProviderHalfCell = {
   // doesn't put them at either office that half. With an override, this is
   // the override's office instead.
   office: Office | null;
+  // The provider's usual spot for this weekday+half from the weekly template,
+  // ignoring today's absence/override: the office they're normally at, and
+  // whether the template defaults that half to surgery. The grid's click
+  // cycle goes from Out straight back to this.
+  templateOffice: Office | null;
+  templateSurgery: boolean;
 };
 
 export type ProviderCalendarRow = {
@@ -54,21 +60,22 @@ async function getProviderCalendarForDates(dates: string[]): Promise<ProviderCal
         const slot = weekday === null ? undefined : templateSlots.find((s) => s.providerId === p.id && s.weekday === weekday && s.half === half);
         const office = (slot?.office as Office | null) ?? null;
         const override = officeOverrides.find((o) => o.providerId === p.id && o.date === date && o.half === half);
+        const usual = { templateOffice: office, templateSurgery: Boolean(slot?.surgery) };
 
         const matching = rows.filter((a) => a.half === "ALL" || a.half === half);
         if (matching.length > 0) {
-          halves[half] = { status: matching.some((a) => a.surgery) ? "SURGERY" : "ABSENT", fromTemplate: false, fromOverride: false, office };
+          halves[half] = { status: matching.some((a) => a.surgery) ? "SURGERY" : "ABSENT", fromTemplate: false, fromOverride: false, office, ...usual };
           continue;
         }
         // An explicit one-off office wins over the template (and over a
         // template surgery default) for this date+half.
         if (override) {
-          halves[half] = { status: "PRESENT", fromTemplate: false, fromOverride: true, office: override.office as Office };
+          halves[half] = { status: "PRESENT", fromTemplate: false, fromOverride: true, office: override.office as Office, ...usual };
           continue;
         }
         const overridden = overrides.some((o) => o.providerId === p.id && o.date === date && o.half === half);
         const defaultsToSurgery = !overridden && Boolean(slot?.surgery);
-        halves[half] = { status: defaultsToSurgery ? "SURGERY" : "PRESENT", fromTemplate: defaultsToSurgery, fromOverride: false, office };
+        halves[half] = { status: defaultsToSurgery ? "SURGERY" : "PRESENT", fromTemplate: defaultsToSurgery, fromOverride: false, office, ...usual };
       }
       days[date] = halves;
     }

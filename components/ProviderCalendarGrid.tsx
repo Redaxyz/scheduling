@@ -23,23 +23,41 @@ const ABSENT_COLOR = OFF_COLOR;
 // neutral gray.
 const OFF_DUTY_COLOR = "#cbd5e1";
 const STATUS_LABEL = { PRESENT: "present", ABSENT: "absent", SURGERY: "in surgery" } as const;
-// Click cycles Bethesda -> Germantown -> Surgery -> Out -> Bethesda. The
-// first two are one-off office overrides for this date+half (see
-// ProviderOfficeOverride); the last two are the existing absence/surgery
-// rows. "Out" is the red X / absent state.
-const NEXT_OFFICE_CYCLE: { status: ProviderHalfStatus; office?: Office | null }[] = [
-  { status: "PRESENT", office: "BETHESDA" },
-  { status: "PRESENT", office: "GERMANTOWN" },
-  { status: "SURGERY" },
-  { status: "ABSENT" },
-];
+// Clicking a half cycles through Bethesda, Germantown, Surgery and Out (the
+// red X). The offices are one-off overrides for this date+half (see
+// ProviderOfficeOverride); Surgery and Out are absence rows.
+//
+// The cycle starts at the provider's usual spot for that half (their weekly
+// template: Bethesda, Germantown or Surgery), so the click after Out puts
+// them straight back where they normally are, and the other spots follow in
+// the usual order before Out again. With no usual spot it is
+// Bethesda -> Germantown -> Surgery -> Out.
+type Spot = "BETHESDA" | "GERMANTOWN" | "SURGERY" | "OUT";
+const SPOT_ORDER: Spot[] = ["BETHESDA", "GERMANTOWN", "SURGERY"];
+
+function usualSpot(cell: ProviderHalfCell): Spot | null {
+  if (cell.templateSurgery) return "SURGERY";
+  return cell.templateOffice ?? null;
+}
+
+function cycleFor(cell: ProviderHalfCell): Spot[] {
+  const usual = usualSpot(cell);
+  return usual ? [usual, ...SPOT_ORDER.filter((s) => s !== usual), "OUT"] : [...SPOT_ORDER, "OUT"];
+}
+
+function currentSpot(cell: ProviderHalfCell): Spot | null {
+  if (cell.status === "ABSENT") return "OUT";
+  if (cell.status === "SURGERY") return "SURGERY";
+  return cell.office ?? null; // present with no office = off duty: not in the cycle
+}
 
 function nextCell(cell: ProviderHalfCell): { status: ProviderHalfStatus; office?: Office | null } {
-  if (cell.status === "PRESENT" && cell.office === "BETHESDA") return NEXT_OFFICE_CYCLE[1];
-  if (cell.status === "PRESENT" && cell.office === "GERMANTOWN") return NEXT_OFFICE_CYCLE[2];
-  if (cell.status === "PRESENT") return NEXT_OFFICE_CYCLE[0]; // off-duty/unknown -> Bethesda
-  if (cell.status === "SURGERY") return NEXT_OFFICE_CYCLE[3];
-  return NEXT_OFFICE_CYCLE[0]; // Out -> Bethesda
+  const cycle = cycleFor(cell);
+  const here = currentSpot(cell);
+  const next = here === null ? cycle[0] : cycle[(cycle.indexOf(here) + 1) % cycle.length];
+  if (next === "OUT") return { status: "ABSENT" };
+  if (next === "SURGERY") return { status: "SURGERY" };
+  return { status: "PRESENT", office: next };
 }
 const OFFICE_LETTER: Record<Office, string> = { BETHESDA: "B", GERMANTOWN: "G" };
 
@@ -92,7 +110,7 @@ export function ProviderLegend() {
       <span className="flex items-center gap-1">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: HOLIDAY_COLOR }} /> Holiday
       </span>
-      <span className="hidden opacity-70 lg:inline">tap AM/PM to cycle Bethesda → Germantown → Surgery → Out</span>
+      <span className="hidden opacity-70 lg:inline">tap AM/PM to cycle Bethesda → Germantown → Surgery → Out (after Out: their usual spot)</span>
     </div>
   );
 }
