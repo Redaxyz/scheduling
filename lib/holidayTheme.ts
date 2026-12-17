@@ -49,6 +49,14 @@ const pad = (n: number) => String(n).padStart(2, "0");
 const ymd = (y: number, m: number, d: number) => `${y}-${pad(m)}-${pad(d)}`;
 const day = (m: number, d: number) => (y: number): [string, string] => [ymd(y, m, d), ymd(y, m, d)];
 
+// A one-day observance moved off the weekend to the nearest weekday: a
+// Saturday to the Friday before, a Sunday to the Monday after.
+const weekdayNearest = (m: number, d: number) => (y: number): [string, string] => {
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun
+  const date = addDays(ymd(y, m, d), dow === 6 ? -1 : dow === 0 ? 1 : 0);
+  return [date, date];
+};
+
 // The fourth Thursday of November.
 function thanksgiving(y: number): [string, string] {
   const first = new Date(Date.UTC(y, 10, 1)).getUTCDay(); // 0=Sun
@@ -239,8 +247,8 @@ export const HOLIDAY_THEMES = {
     icons: { BETHESDA: ["🎆", "🇺🇸", "🌭"], GERMANTOWN: ["🎇", "⭐", "🍔"] },
   },
   bossday: {
-    name: "Boss's Day", // for Joanna; Oct 16, and only that day
-    days: day(10, 16),
+    name: "Boss's Day", // for Joanna; Oct 16 (or the nearest weekday), and only that day
+    days: weekdayNearest(10, 16),
     onlyOnDay: true,
     pageBg: "#fce7f3", offBg: "#f5d0e6",
     BETHESDA: { bg: "#f472b6", dark: false, pattern: scatter(["💖", "🌸"], 0.22) }, // pink
