@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { weekDates, weekdayIndex } from "./date";
+import { federalHolidayName } from "./holidays";
 import { arriveNote, leaveNote } from "./timing";
 import { worksOn } from "./staffDates";
 import { HALVES, OFFICES, providerBusynessTier, SCRIBE_PRIORITY, type Half, type Office, type Role } from "./types";
@@ -54,6 +55,9 @@ export type HalfSlot = {
 export type DaySchedule = {
   date: string;
   weekday: number | null;
+  // The holiday's name when the office is closed for it (a federal holiday
+  // not toggled open on the Calendar tab): nobody is placed anywhere.
+  closed?: string | null;
   halves: Record<Half, Record<Office, HalfSlot>>;
   // Active staff, per half, who are present (not absent) but currently
   // placed nowhere — not a scribe, not in rooming, not doing x-ray, at
@@ -316,6 +320,10 @@ function resolveFallback(
 
 export async function getDaySchedule(date: string): Promise<DaySchedule> {
   const weekday = weekdayIndex(date);
+
+  // A closed holiday: no doctors, no staff, nobody listed as free.
+  const holiday = federalHolidayName(date);
+  if (holiday && !(await prisma.holidayOverride.findUnique({ where: { date } }))) return closedDay(date, weekday, holiday);
 
   const [
     templateSlots,
@@ -1011,6 +1019,8 @@ export type MyScheduleCell = {
 export type MyScheduleDay = {
   date: string;
   weekday: number;
+  // Set on a closed holiday (its name): both halves blank.
+  closed?: string | null;
   halves: Record<Half, MyScheduleCell>;
 };
 
@@ -1020,6 +1030,17 @@ export type MyScheduleRow = {
   color: string;
   days: MyScheduleDay[];
 };
+
+function closedDay(date: string, weekday: number | null, holiday: string): DaySchedule {
+  const halves = {} as Record<Half, Record<Office, HalfSlot>>;
+  const none = {} as Record<Half, { id: string; name: string }[]>;
+  for (const half of HALVES) {
+    halves[half] = {} as Record<Office, HalfSlot>;
+    for (const office of OFFICES) halves[half][office] = { office, half, providers: [], rooming: [], xray: [], xrayEligible: [], staffCount: 0 };
+    none[half] = [];
+  }
+  return { date, weekday, closed: holiday, halves, unassigned: none, reassignable: none, ooo: [], absent: none, floating: none };
+}
 
 function blankCell(isOut: boolean, lateMinutes: number | null): MyScheduleCell {
   return { office: null, role: null, providerName: null, isOut, lateMinutes, coveringName: null, isProvider: false, scribeName: null };
@@ -1064,6 +1085,7 @@ export async function getWeekScheduleForAllStaff(mondayStr: string): Promise<MyS
       const weekday = weekdayIndex(date)!; // weekDates only ever returns Mon-Fri
       const day = days[i];
       const halves = {} as Record<Half, MyScheduleCell>;
+      if (day.closed) return { date, weekday, closed: day.closed, halves: { AM: blankCell(false, null), PM: blankCell(false, null) } };
 
       for (const half of HALVES) {
         const isOut = staffAbsences.some((a) => a.staffId === s.id && a.date === date && staffAbsenceMatches(half, a));

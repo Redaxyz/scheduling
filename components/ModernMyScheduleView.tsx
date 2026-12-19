@@ -128,6 +128,7 @@ export default function ModernMyScheduleView({ rows }: { rows: MyScheduleRow[] }
             <div className="flex w-16 shrink-0 flex-col items-center justify-center gap-0.5 bg-slate-700 text-center text-white sm:w-24">
               <div className="text-xs font-black uppercase tracking-wide sm:text-sm">{WEEKDAY_LABELS[weekdayIndex(day.date)!].slice(0, 3)}</div>
               <div className="text-[10px] font-bold text-white/50 sm:text-xs">{formatShort(day.date)}</div>
+              {day.closed && <div className="px-1 text-[9px] font-black uppercase leading-tight text-white/80 sm:text-[10px]">Closed · {day.closed}</div>}
             </div>
             <div className="flex min-h-0 flex-1">
               {HALVES.map((half) => (
