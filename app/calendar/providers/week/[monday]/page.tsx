@@ -7,6 +7,7 @@ import ProviderCalendarGrid, { ProviderLegend } from "@/components/ProviderCalen
 import CalendarWhoToggle from "@/components/CalendarWhoToggle";
 import CalendarNavLinks from "@/components/CalendarNavLinks";
 import MobileDateBar from "@/components/MobileDateBar";
+import ArrowKeyNav from "@/components/ArrowKeyNav";
 
 // Reads live assignment/absence data on every load — see the note on
 // app/schedule/[date]/page.tsx.
@@ -41,6 +42,7 @@ export default async function CalendarProvidersWeekPage({ params }: { params: Pr
           prevLabel="Previous week"
           nextLabel="Next week"
         />
+        <ArrowKeyNav prevHref={`/calendar/providers/week/${addDays(monday, -7)}`} nextHref={`/calendar/providers/week/${addDays(monday, 7)}`} />
         <div className="flex items-center justify-between gap-x-3">
           <h1 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-base font-extrabold tracking-tight">
             {/* On a phone the date bar above the dock already shows this. */}
