@@ -124,7 +124,7 @@ export default function UserPicker() {
   }, []);
 
   if (cells.length === 0) {
-    return <div className="fixed inset-0 z-50 bg-[#0b0f14]" />;
+    return <div data-overlay className="fixed inset-0 z-50 bg-[#0b0f14]" />;
   }
 
   const maxRadius = () => Math.hypot(window.innerWidth, window.innerHeight) * 1.05;
@@ -158,7 +158,7 @@ export default function UserPicker() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden select-none bg-[#0b0f14]">
+    <div data-overlay className="fixed inset-0 z-50 overflow-hidden select-none bg-[#0b0f14]">
       <div ref={measureRef} aria-hidden className="pointer-events-none invisible fixed left-0 top-0">
         {cells.map((cell) => (
           <span key={cell.staff.id} className={`block w-max ${LABEL_TYPE}`} style={{ fontSize: MEASURE_PX, lineHeight: 1, whiteSpace: "nowrap" }}>

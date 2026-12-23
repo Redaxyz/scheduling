@@ -12,6 +12,7 @@ import { useWhoAmI } from "@/lib/whoami";
 import AutoRefresh from "@/components/AutoRefresh";
 import ScheduleDateNav from "@/components/ScheduleDateNav";
 import MobileDateBar from "@/components/MobileDateBar";
+import ArrowKeyNav from "@/components/ArrowKeyNav";
 import { HolidayIcon } from "@/components/HolidayDecor";
 import { BIRTHDAY_CAKE, BIRTHDAY_FILL, isBirthday } from "@/lib/birthdays";
 import { useDemoHolidayFor, useHoliday } from "@/components/HolidayProvider";
@@ -180,6 +181,7 @@ export default function ModernScheduleBoard({ date, day, freeStaff, note, workin
         prevLabel="Previous day"
         nextLabel="Next day"
       />
+      <ArrowKeyNav prevHref={`/schedule/${prevDate}`} nextHref={`/schedule/${nextDate}`} />
 
       {/* A separate full-height background layer behind everything, split
           the same way as the content — so the white/black still runs the
